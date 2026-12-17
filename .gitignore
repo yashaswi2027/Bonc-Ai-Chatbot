@@ -1,0 +1,24 @@
+# Environment secrets (keep .env.example, never commit .env)
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local Vector DB & model caches
+qdrant_data/
+*.db
+*.sqlite3
+
+# Logs, OS & IDE files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.pytest_cache/

@@ -1,0 +1,57 @@
+[
+  {
+    "id": "v-cold-1",
+    "doc_type": "vendor",
+    "title": "ArcticFlow Logistics Pvt Ltd",
+    "category": "Cold Chain",
+    "city": "Mumbai",
+    "is_verified": true,
+    "rating": 4.8,
+    "route": "/business/v-cold-1",
+    "content": "ISO-22000 certified cold chain warehousing (-25C to +8C) and IoT temperature-tracked pharma distribution across Maharashtra and Gujarat."
+  },
+  {
+    "id": "v-cold-2",
+    "doc_type": "vendor",
+    "title": "FrostLine Express India",
+    "category": "Cold Chain",
+    "city": "Pune",
+    "is_verified": true,
+    "rating": 4.6,
+    "route": "/business/v-cold-2",
+    "content": "Dedicated refrigerated reefer fleet for dairy, frozen food, and biologics with 24/7 GPS telemetry and SLA delivery."
+  },
+  {
+    "id": "v-pack-1",
+    "doc_type": "vendor",
+    "title": "PackPro Industries",
+    "category": "Packaging",
+    "city": "Delhi NCR",
+    "is_verified": true,
+    "rating": 4.7,
+    "route": "/business/v-pack-1",
+    "content": "Manufacturer of 5-ply and 7-ply export-grade corrugated boxes, moisture-barrier cartons, and custom B2B bulk pallet packaging."
+  },
+  {
+    "id": "art-101",
+    "doc_type": "article",
+    "title": "Cold Chain Compliance Checklist for 2026 Pharma Exports",
+    "category": "Supply Chain",
+    "city": "Pan India",
+    "is_verified": true,
+    "rating": 4.9,
+    "route": "/article/art-101",
+    "content": "Key GDP audit standards, real-time thermal logger placement, and vendor SLA clauses every B2B exporter should verify on BONC."
+  },
+  {
+    "id": "comm-1",
+    "doc_type": "community",
+    "title": "Indian Cold Chain & Pharma Logistics Guild",
+    "category": "Cold Chain",
+    "city": "India",
+    "is_verified": true,
+    "rating": 4.7,
+    "route": "/community/comm-1",
+    "content": "Verified B2B community for cold storage owners, reefer operators, and pharma supply chain managers."
+  }
+]
