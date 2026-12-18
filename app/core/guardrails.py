@@ -57,7 +57,10 @@ def check_input_guardrails(message: str) -> GuardrailResult:
 
     tokens = set(re.findall(r"[a-z]+", lower))
     if tokens & _OFF_TOPIC_KEYWORDS and not (
-        tokens & {"bonc", "business", "b2b", "vendor", "product", "article", "campaign", "rfq"}
+        tokens & {
+            "bonc", "business", "b2b", "vendor", "product", "article", "campaign", "rfq",
+            "job", "jobs", "career", "developer", "flutter", "community", "communities", "marketing",
+        }
     ):
         return GuardrailResult(
             allowed=False,

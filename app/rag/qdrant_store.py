@@ -3,19 +3,22 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Distance,
     FieldCondition,
     Filter,
+    MatchAny,
     MatchValue,
+    PayloadSchemaType,
     PointStruct,
     VectorParams,
 )
 
 from app.config import get_settings
+from app.db.sql_reader import clean_html, to_epoch_ts
 
 
 @dataclass
@@ -30,6 +33,11 @@ class RetrievedDoc:
     rating: float = 0.0
     route: str = ""
     score: float = 0.0
+    vendor_name: str = ""
+    price: str = ""
+    skills: str = ""
+    is_featured: bool = False
+    created_at_ts: int = 0
 
 
 class QdrantRAGStore:
@@ -61,6 +69,7 @@ class QdrantRAGStore:
                 self._client = QdrantClient(
                     url=self._settings.qdrant_url,
                     api_key=self._settings.qdrant_api_key or None,
+                    # pyrefly: ignore[bad-argument-type]
                     timeout=10.0,
                 )
             else:
@@ -79,14 +88,49 @@ class QdrantRAGStore:
                     on_disk=True,
                 ),
             )
+        for field_name, schema in (
+            ("doc_type", PayloadSchemaType.KEYWORD),
+            ("city_norm", PayloadSchemaType.KEYWORD),
+            ("is_verified", PayloadSchemaType.BOOL),
+            ("created_at_ts", PayloadSchemaType.INTEGER),
+        ):
+            try:
+                client.create_payload_index(collection_name=name, field_name=field_name, field_schema=schema)
+            except Exception:
+                pass
 
     async def upsert_documents(self, docs: list[dict[str, Any]]) -> int:
         if not docs:
             return 0
-        texts = [
-            f"{d.get('title', '')}. {d.get('category', '')}. {d.get('city', '')}. {d.get('content', '')}"
-            for d in docs
-        ]
+        cleaned_docs: list[dict[str, Any]] = []
+        texts: list[str] = []
+        for d in docs:
+            title = clean_html(d.get("title", ""))
+            category = clean_html(d.get("category", ""))
+            city = clean_html(d.get("city", ""))
+            content = clean_html(d.get("content", ""))
+            skills = clean_html(d.get("skills", ""))
+            vendor_name = clean_html(d.get("vendor_name", ""))
+            price = str(d.get("price", "") or "").strip()
+            if price in {"0", "0.0", "0.00", "INR 0", "INR 0.00"}:
+                price = "Price on Request"
+            cleaned_docs.append(
+                {
+                    **d,
+                    "title": title or "BONC Item",
+                    "category": category,
+                    "city": city,
+                    "city_norm": city.lower(),
+                    "content": content,
+                    "skills": skills,
+                    "vendor_name": vendor_name,
+                    "price": price,
+                    "is_featured": bool(d.get("is_featured", False)),
+                    "created_at_ts": to_epoch_ts(d.get("created_at_ts") or d.get("published_at")),
+                }
+            )
+            texts.append(f"{title}. {category}. {city}. {skills}. {content}")
+
         vectors = await asyncio.to_thread(self._embed_sync, texts)
         if not vectors:
             return 0
@@ -94,7 +138,7 @@ class QdrantRAGStore:
         def _upsert_sync() -> int:
             self._ensure_collection(len(vectors[0]))
             points = []
-            for doc, vec in zip(docs, vectors):
+            for doc, vec in zip(cleaned_docs, vectors):
                 raw_id = f"{doc.get('doc_type', 'doc')}:{doc.get('id', doc.get('title', ''))}"
                 point_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, raw_id))
                 points.append(
@@ -104,13 +148,19 @@ class QdrantRAGStore:
                         payload={
                             "source_id": str(doc.get("id", point_id)),
                             "doc_type": str(doc.get("doc_type", "product")),
-                            "title": str(doc.get("title", "BONC Item")),
-                            "content": str(doc.get("content", "")),
-                            "category": str(doc.get("category", "")),
-                            "city": str(doc.get("city", "")),
+                            "title": doc["title"],
+                            "content": doc["content"],
+                            "category": doc["category"],
+                            "city": doc["city"],
+                            "city_norm": doc["city_norm"],
                             "is_verified": bool(doc.get("is_verified", True)),
+                            "is_featured": doc["is_featured"],
                             "rating": float(doc.get("rating", 0.0)),
                             "route": str(doc.get("route", "")),
+                            "vendor_name": doc["vendor_name"],
+                            "price": doc["price"],
+                            "skills": doc["skills"],
+                            "created_at_ts": doc["created_at_ts"],
                         },
                     )
                 )
@@ -127,13 +177,20 @@ class QdrantRAGStore:
         query: str,
         top_k: int = 5,
         doc_type: str | None = None,
+        doc_types: list[str] | None = None,
+        city: str | None = None,
         verified_only: bool = False,
+        exclude_ids: set[str] | None = None,
+        sort_by: Literal["relevance", "latest"] = "relevance",
     ) -> list[RetrievedDoc]:
-        vectors = await asyncio.to_thread(self._embed_sync, [query])
+        vectors = await asyncio.to_thread(self._embed_sync, [query or "bonc"])
         if not vectors:
             return []
         query_vec = vectors[0]
-        keywords = [w for w in query.lower().split() if len(w) >= 3]
+        keywords = [w for w in (query or "").lower().split() if len(w) >= 3]
+        city_lower = city.strip().lower() if city else None
+        excluded = exclude_ids or set()
+        target_types = list(doc_types) if doc_types else ([doc_type] if doc_type else [])
 
         def _search_sync() -> list[RetrievedDoc]:
             client = self._get_client()
@@ -142,9 +199,13 @@ class QdrantRAGStore:
                 return []
 
             must_conditions: list[FieldCondition] = []
-            if doc_type:
+            if len(target_types) == 1:
                 must_conditions.append(
-                    FieldCondition(key="doc_type", match=MatchValue(value=doc_type))
+                    FieldCondition(key="doc_type", match=MatchValue(value=target_types[0]))
+                )
+            elif len(target_types) > 1:
+                must_conditions.append(
+                    FieldCondition(key="doc_type", match=MatchAny(any=target_types))
                 )
             if verified_only:
                 must_conditions.append(
@@ -152,35 +213,54 @@ class QdrantRAGStore:
                 )
             q_filter = Filter(must=must_conditions) if must_conditions else None
 
+            fetch_limit = max(top_k * 6, 30) if (city_lower or sort_by == "latest" or excluded) else max(top_k * 2, 10)
             res = client.query_points(
                 collection_name=name,
                 query=query_vec,
                 query_filter=q_filter,
-                limit=max(top_k * 2, 10),
+                limit=fetch_limit,
                 with_payload=True,
             )
             hits = res.points if hasattr(res, "points") else []
             scored: list[RetrievedDoc] = []
             for pt in hits:
                 p = pt.payload or {}
-                haystack = f"{p.get('title', '')} {p.get('category', '')} {p.get('city', '')} {p.get('content', '')}".lower()
+                source_id = str(p.get("source_id", pt.id))
+                if source_id in excluded:
+                    continue
+                doc_city = str(p.get("city", ""))
+                if city_lower and city_lower not in doc_city.lower():
+                    continue
+                haystack = (
+                    f"{p.get('title', '')} {p.get('category', '')} {doc_city} "
+                    f"{p.get('skills', '')} {p.get('vendor_name', '')} {p.get('content', '')}"
+                ).lower()
                 kw_hits = sum(1 for k in keywords if k in haystack)
-                hybrid_score = float(pt.score or 0.0) + (0.06 * kw_hits)
+                featured_boost = 0.03 if p.get("is_featured") else 0.0
+                hybrid_score = float(pt.score or 0.0) + (0.06 * kw_hits) + featured_boost
                 scored.append(
                     RetrievedDoc(
-                        id=str(p.get("source_id", pt.id)),
+                        id=source_id,
                         doc_type=str(p.get("doc_type", "product")),
                         title=str(p.get("title", "BONC Item")),
                         content=str(p.get("content", "")),
                         category=str(p.get("category", "")),
-                        city=str(p.get("city", "")),
+                        city=doc_city,
                         is_verified=bool(p.get("is_verified", True)),
                         rating=float(p.get("rating", 0.0)),
                         route=str(p.get("route", "")),
                         score=round(hybrid_score, 4),
+                        vendor_name=str(p.get("vendor_name", "")),
+                        price=str(p.get("price", "")),
+                        skills=str(p.get("skills", "")),
+                        is_featured=bool(p.get("is_featured", False)),
+                        created_at_ts=int(p.get("created_at_ts") or 0),
                     )
                 )
-            scored.sort(key=lambda d: d.score, reverse=True)
+            if sort_by == "latest":
+                scored.sort(key=lambda d: (d.created_at_ts, d.score), reverse=True)
+            else:
+                scored.sort(key=lambda d: d.score, reverse=True)
             return scored[:top_k]
 
         return await asyncio.to_thread(_search_sync)

@@ -45,6 +45,18 @@ class Settings(BaseSettings):
     bonc_api_timeout_sec: float = 12.0
     jwt_secret: str = ""
 
+    # Read-only SQL Server integration (no .NET changes)
+    sql_server_host: str = ""
+    sql_server_port: int = 1433
+    sql_server_db: str = "RN_BoncNetwork_Staging"
+    sql_server_user: str = "bonc_ai_reader"
+    sql_server_password: str = ""
+    sql_sync_interval_sec: int = 600
+
+    @property
+    def sql_configured(self) -> bool:
+        return bool(self.sql_server_host.strip() and self.sql_server_db.strip() and self.sql_server_user.strip())
+
     @property
     def cors_origins(self) -> list[str]:
         origins = [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
