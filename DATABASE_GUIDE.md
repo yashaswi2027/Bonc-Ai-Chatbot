@@ -1,19 +1,22 @@
 # BONC AI Chatbot — Database Integration Guide
 
-This document describes the SQL Server schema (`RN_BoncNetwork_Staging`, SQL Server 16.0) and the **4 SQL Views** created in the Staging database for the BONC AI Chatbot microservice (`app/engine/pipeline.py`, `app/api/routes_ingest.py`, `app/tools/bonc_tools.py`).
+This document describes the SQL Server schema (`RN_BoncNetwork_Staging`, SQL Server 16.0) and the **7 SQL Views** created in the Staging database for the BONC AI Chatbot microservice (`app/engine/pipeline.py`, `app/api/routes_ingest.py`, `app/tools/bonc_tools.py`).
 
 ---
 
 ## 1. What Was Created in Stage DB (`RN_BoncNetwork_Staging`)
 
-No existing tables were modified and no duplicate physical tables were created. Instead, **4 read-only SQL Views** were created in `RN_BoncNetwork_Staging` so they stay live with the underlying tables and match `IngestDocument` (`app/api/routes_ingest.py`) and `RetrievedDoc` (`app/rag/qdrant_store.py`):
+No existing tables were modified and no duplicate physical tables were created. Instead, **7 read-only SQL Views** and a least-privilege SQL login (`bonc_ai_reader`, granted `SELECT` only on these 7 views) were created in `RN_BoncNetwork_Staging`:
 
-| View Name (in `RN_BoncNetwork_Staging`) | Verified Row Count | `doc_type` | What It Reads From |
+| View Name (in `RN_BoncNetwork_Staging`) | Verified Row Count | `doc_type` / Purpose | What It Reads From |
 |---|---:|---|---|
 | `dbo.vw_ChatbotProducts` | 2,563 | `product` | `dbo.ProductsAndServices` + `dbo.Company` + `dbo.AddressDetails` + `dbo.Category`/`SubCategory`/`Industry` **UNION ALL** `dbo.B2BProducts` + `dbo.B2BCompanies` |
 | `dbo.vw_ChatbotVendors` | 36 | `vendor` | `dbo.Company` (`Status = 'Verified'`) + `dbo.Category` + `dbo.AddressDetails` |
-| `dbo.vw_ChatbotArticles` | 28 | `article` | `dbo.Articles` (`Status IN ('Publish', 'Published', 'Active')`, `IsDeleted = 0`) |
+| `dbo.vw_ChatbotArticles` | 28 | `article` (with `published_at`) | `dbo.Articles` (`Status IN ('Publish', 'Published', 'Active')`, `IsDeleted = 0`) |
 | `dbo.vw_ChatbotCommunities` | 22 | `community` | `dbo.Groups` |
+| `dbo.vw_ChatbotJobs` | 7 | `job` (non-expired `Active`) | `dbo.Jobs` (`Status IN ('Publish', 'Published', 'Active', 'Open')`, `IsDeleted = 0`, non-expired) |
+| `dbo.vw_ChatbotBusinessServices` | 51 | Business comparison | `dbo.Company` (`Verified`) + `dbo.AddressDetails` + `dbo.BusinessAdditionalDetails` + `dbo.ProductsAndServices` |
+| `dbo.vw_ChatbotUserContext` | 70 | User personalization | `dbo.BoncUser` + `dbo.Industry` + `dbo.CandidateProfiles` + `dbo.CareerPreferences` + `dbo.CandidateSkills` + `dbo.GroupMembers` |
 
 > **Deployment note:** When moving from Staging to Production (`RN_BoncNetwork_Prod`), run the view-creation SQL in Section 5 on `RN_BoncNetwork_Prod` as well.
 
