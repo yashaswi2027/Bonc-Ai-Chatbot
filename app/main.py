@@ -52,6 +52,7 @@ app = FastAPI(
     title="BONC Network AI Chatbot",
     version="2.0.0",
     description="Low-RAM & horizontally scalable FastAPI + Qdrant + Qwen AI microservice.",
+    root_path=settings.root_path,
     lifespan=lifespan,
 )
 

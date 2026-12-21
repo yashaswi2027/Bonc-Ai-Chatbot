@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     app_profile: str = "lite"
     app_host: str = "0.0.0.0"
     app_port: int = 8000
+    root_path: str = ""
     allowed_origins: str = "*"
 
     # LLM settings
