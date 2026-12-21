@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
-import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -24,24 +22,11 @@ from app.engine.pipeline import execute_confirmed_action, run_chat_stream
 
 router = APIRouter(prefix="/api/ai", tags=["AI Chat"])
 feedback_log = logging.getLogger("bonc.feedback")
-_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
-
-
-def _resolve_session_id(raw: str | None) -> str:
-    val = (raw or "").strip()
-    if not val or val == "default":
-        return f"sess_{uuid.uuid4().hex}"
-    if not _SESSION_ID_RE.match(val):
-        raise HTTPException(
-            status_code=422,
-            detail="session_id must be 8-64 characters (letters, digits, '-' or '_').",
-        )
-    return val
 
 
 class ChatStreamRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
-    session_id: str = ""
+    session_id: str = "default"
     platform: str = "web"
 
 
@@ -58,27 +43,15 @@ class FeedbackRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
-@router.post("/chat/session")
-async def create_session(token: str | None = Depends(enforce_rate_limit)) -> dict[str, Any]:
-    """Generate a new backend-managed session_id."""
-    sid = f"sess_{uuid.uuid4().hex}"
-    user_id = decode_user_id_from_token(token)
-    state = await load_session_state(sid, user_id)
-    from app.core.session_state import save_session_state
-    await save_session_state(state)
-    return {"session_id": sid, "format": "sess_<uuid4_hex>"}
-
-
 @router.post("/chat/stream")
 async def chat_stream(
     body: ChatStreamRequest,
     token: str | None = Depends(enforce_rate_limit),
 ) -> StreamingResponse:
-    sid = _resolve_session_id(body.session_id)
     return StreamingResponse(
         run_chat_stream(
             message=body.message,
-            session_id=sid,
+            session_id=body.session_id,
             token=token,
         ),
         media_type="text/event-stream",
@@ -95,13 +68,12 @@ async def chat_sync(
     token: str | None = Depends(enforce_rate_limit),
 ) -> dict[str, Any]:
     """Non-streaming JSON endpoint for simple mobile/REST clients."""
-    sid = _resolve_session_id(body.session_id)
     meta: dict[str, Any] = {}
     tokens: list[str] = []
     done: dict[str, Any] = {}
     async for chunk in run_chat_stream(
         message=body.message,
-        session_id=sid,
+        session_id=body.session_id,
         token=token,
     ):
         lines = [line for line in chunk.strip().splitlines() if line]
@@ -116,7 +88,6 @@ async def chat_sync(
         elif event_name == "done":
             done = data
     return {
-        "session_id": sid,
         "reply": "".join(tokens).strip(),
         "intent": meta.get("intent", "general"),
         "doc_type": meta.get("doc_type"),

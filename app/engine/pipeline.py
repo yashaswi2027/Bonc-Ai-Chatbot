@@ -225,7 +225,6 @@ async def run_chat_stream(
         cached: bool = False,
     ) -> dict[str, Any]:
         return {
-            "session_id": session_id,
             "intent": intent,
             "doc_type": doc_type,
             "cards": cards or [],
@@ -249,7 +248,7 @@ async def run_chat_stream(
     decision = await route_query(message, state=state)
     active_intent = decision.intent
 
-    # 3) Auth Gate for Protected Intents (only enforced when REQUIRE_AUTH=true)
+    # 3) Strict Auth Gate for Protected Intents (only when REQUIRE_AUTH=true)
     if settings.require_auth and decision.auth_required and not user_id:
         yield _sse("meta", _meta(active_intent, actions=[{"label": "Sign In to BONC", "route": "/login"}], chips=[]))
         yield _sse("token", {"text": "Yeh feature use karne ke liye please apne BONC account me Sign In karein."})
