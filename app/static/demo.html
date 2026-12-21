@@ -84,34 +84,16 @@
       display: flex;
       flex-direction: column;
       gap: 14px;
-      max-width: 960px;
+      max-width: 980px;
       width: 100%;
       margin: 0 auto;
     }
-    .msg {
-      padding: 12px 16px;
-      border-radius: 12px;
-      max-width: 85%;
-      line-height: 1.5;
-      font-size: 14px;
-    }
+    .msg { padding: 12px 16px; border-radius: 12px; max-width: 85%; line-height: 1.5; font-size: 14px; }
     .msg.user { background: #1d4ed8; align-self: flex-end; }
     .msg.bot { background: var(--panel); border: 1px solid var(--border); align-self: flex-start; width: 100%; max-width: 100%; }
-    .meta-row {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 8px;
-      font-size: 11px;
-      color: var(--muted);
-      flex-wrap: wrap;
-    }
+    .meta-row { display: flex; gap: 8px; margin-bottom: 8px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
     .badge { background: var(--card); border: 1px solid var(--border); padding: 2px 8px; border-radius: 6px; }
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-      gap: 10px;
-      margin-top: 12px;
-    }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -125,37 +107,35 @@
     .card-type { font-size: 10px; text-transform: uppercase; color: var(--accent-2); font-weight: 700; }
     .card-title { font-size: 13px; font-weight: 600; margin: 4px 0; }
     .card-sub { font-size: 11px; color: var(--muted); }
-    .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-    .action-btn { background: #0f766e; font-size: 11px; padding: 5px 10px; border-radius: 6px; color: #fff; text-decoration: none; }
+    .confirm-box {
+      margin-top: 12px;
+      background: #172554;
+      border: 1px solid #3b82f6;
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .confirm-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .actions, .suggested { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .action-btn { background: #0f766e; font-size: 11px; padding: 5px 10px; border-radius: 6px; color: #fff; text-decoration: none; cursor: pointer; border: none; }
+    .feedback-bar { display: flex; gap: 6px; margin-top: 10px; align-items: center; font-size: 11px; color: var(--muted); }
     table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
     th, td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
     th { background: var(--card); }
-    footer {
-      background: var(--panel);
-      border-top: 1px solid var(--border);
-      padding: 12px 20px;
-    }
-    .composer {
-      max-width: 960px;
-      margin: 0 auto;
-      display: flex;
-      gap: 10px;
-    }
+    footer { background: var(--panel); border-top: 1px solid var(--border); padding: 12px 20px; }
+    .composer { max-width: 980px; margin: 0 auto; display: flex; gap: 10px; align-items: center; }
     .composer input { flex: 1; padding: 10px 14px; font-size: 14px; }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand">
-      BONC AI Chatbot <span class="pill">Live API Demo</span>
-    </div>
+    <div class="brand">BONC AI Chatbot <span class="pill">15-Feature Blueprint Demo</span></div>
     <div class="controls">
-      <select id="modeSelect" title="API Endpoint Mode">
+      <select id="modeSelect">
         <option value="stream">SSE Stream (/api/ai/chat/stream)</option>
         <option value="sync">Sync JSON (/api/ai/chat)</option>
       </select>
-      <input id="jwtInput" type="text" placeholder="Optional Bearer JWT or UserRowId" style="width:220px" />
-      <button class="secondary" onclick="setDemoJwt()">Set Demo User JWT</button>
+      <input id="jwtInput" type="text" placeholder="Optional Bearer JWT" style="width:200px" />
+      <button class="secondary" onclick="setDemoJwt()">Set Demo JWT</button>
       <button class="secondary" onclick="clearChat()">Clear</button>
     </div>
   </header>
@@ -163,20 +143,28 @@
   <div class="prompts-bar">
     <span class="chip" onclick="sendPreset(this.innerText)">Search for Flutter Developer jobs in Lucknow.</span>
     <span class="chip" onclick="sendPreset(this.innerText)">Show me the latest articles related to AI.</span>
-    <span class="chip" onclick="sendPreset(this.innerText)">Find businesses that provide digital marketing services.</span>
-    <span class="chip" onclick="sendPreset(this.innerText)">Compare Product A and Product B.</span>
+    <span class="chip" onclick="sendPreset(this.innerText)">how many article uploaded in this platform?</span>
     <span class="chip" onclick="sendPreset(this.innerText)">Explain the difference between Flutter and React Native.</span>
     <span class="chip" onclick="sendPreset(this.innerText)">Compare the services and pricing of two businesses.</span>
     <span class="chip" onclick="sendPreset(this.innerText)">Suggest relevant jobs for me.</span>
-    <span class="chip" onclick="sendPreset(this.innerText)">Recommend articles related to AI and technology.</span>
-    <span class="chip" onclick="sendPreset(this.innerText)">Suggest communities based on my interests.</span>
+    <span class="chip" onclick="sendPreset(this.innerText)">How can I create a business profile on BONC?</span>
+    <span class="chip" onclick="sendPreset(this.innerText)">Create a professional post about AI technology.</span>
+    <span class="chip" onclick="sendPreset(this.innerText)">Help me improve my resume.</span>
+    <span class="chip" onclick="sendPreset(this.innerText)">Publish a new post on BONC about B2B growth.</span>
   </div>
 
   <main id="chat"></main>
 
   <footer>
+    <div id="attachPill" style="max-width:980px;margin:0 auto 6px;display:none;font-size:12px;color:#93c5fd;">
+      Attached: <span id="attachName"></span> <button type="button" class="secondary" style="padding:2px 6px;font-size:11px;" onclick="clearAttachment()">x</button>
+    </div>
     <form class="composer" onsubmit="event.preventDefault(); sendMessage();">
-      <input id="msgInput" type="text" placeholder="Ask BONC AI (Search, Compare, Recommend)..." autocomplete="off" />
+      <input id="mediaFile" type="file" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp" style="display:none" onchange="selectMedia(this)" />
+      <input id="resumeFile" type="file" accept=".pdf,.docx" style="display:none" onchange="uploadResume(this)" />
+      <button type="button" class="secondary" onclick="document.getElementById('mediaFile').click()" title="Attach PDF, DOCX, TXT, or Image">📎 Attach</button>
+      <button type="button" class="secondary" onclick="document.getElementById('resumeFile').click()">Resume</button>
+      <input id="msgInput" type="text" placeholder="Ask BONC AI (or attach PDF/Image and ask)..." autocomplete="off" />
       <button id="sendBtn" type="submit">Send</button>
     </form>
   </footer>
@@ -188,6 +176,20 @@
     const jwtInput = document.getElementById("jwtInput");
     const modeSelect = document.getElementById("modeSelect");
     const sessionId = "demo-" + Math.random().toString(36).slice(2, 10);
+    let pendingFile = null;
+
+    function selectMedia(input) {
+      if (!input.files || !input.files[0]) return;
+      pendingFile = input.files[0];
+      document.getElementById("attachName").textContent = pendingFile.name;
+      document.getElementById("attachPill").style.display = "block";
+    }
+
+    function clearAttachment() {
+      pendingFile = null;
+      document.getElementById("mediaFile").value = "";
+      document.getElementById("attachPill").style.display = "none";
+    }
 
     function setDemoJwt() {
       const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" })).replace(/=/g, "");
@@ -195,25 +197,21 @@
       jwtInput.value = `${header}.${payload}.demo`;
     }
 
-    function clearChat() {
-      chatEl.innerHTML = "";
-    }
-
-    function sendPreset(text) {
-      msgInput.value = text;
-      sendMessage();
-    }
-
-    function escapeHtml(s) {
-      return (s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    function clearChat() { chatEl.innerHTML = ""; }
+    function sendPreset(text) { msgInput.value = text; sendMessage(); }
+    function escapeHtml(s) { return (s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+    function authHeaders(extra = {}) {
+      const h = { ...extra };
+      const rawJwt = jwtInput.value.trim();
+      if (rawJwt) h["Authorization"] = rawJwt.toLowerCase().startsWith("bearer ") ? rawJwt : `Bearer ${rawJwt}`;
+      return h;
     }
 
     function renderSimpleMarkdown(text) {
       const lines = (text || "").split("\n");
-      let html = "";
-      let inTable = false;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
+      let html = "", inTable = false;
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
         if (line.startsWith("|") && line.endsWith("|")) {
           const cells = line.slice(1, -1).split("|").map(c => c.trim());
           if (cells.every(c => /^[-:]+$/.test(c))) continue;
@@ -235,65 +233,165 @@
     function createBotMessage() {
       const wrap = document.createElement("div");
       wrap.className = "msg bot";
-      wrap.innerHTML = `
-        <div class="meta-row"></div>
-        <div class="body"></div>
-        <div class="cards"></div>
-        <div class="actions"></div>
-      `;
+      wrap.innerHTML = `<div class="meta-row"></div><div class="body"></div><div class="confirm-slot"></div><div class="cards"></div><div class="actions"></div><div class="suggested"></div><div class="feedback-bar"></div>`;
       chatEl.appendChild(wrap);
       chatEl.scrollTop = chatEl.scrollHeight;
       return wrap;
     }
 
+    async function confirmHitl(btn, actionType, payload, idemKey, statusEl) {
+      btn.disabled = true;
+      statusEl.textContent = "Submitting...";
+      try {
+        const res = await fetch("/api/ai/chat/confirm-action", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ action_type: actionType, payload, idempotency_key: idemKey })
+        });
+        const data = await res.json();
+        statusEl.textContent = data.ok ? (data.deduplicated ? "Already submitted (deduplicated)" : "Confirmed & Submitted") : ("Backend status: " + (data.status || data.error || "failed"));
+      } catch (e) {
+        statusEl.textContent = "Error: " + e;
+        btn.disabled = false;
+      }
+    }
+
+    async function sendFeedback(reqId, rating, el) {
+      await fetch("/api/ai/chat/feedback", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ request_id: reqId, session_id: sessionId, rating })
+      });
+      el.innerHTML = `<span>Feedback recorded (${rating === "up" ? "Helpful" : "Needs improvement"})</span>`;
+    }
+
     function applyMeta(wrap, meta, latencyMs) {
       const metaRow = wrap.querySelector(".meta-row");
-      const badges = [
-        `<span class="badge">intent: ${escapeHtml(meta.intent || "general")}</span>`,
-        `<span class="badge">cached: ${meta.cached ? "yes" : "no"}</span>`
-      ];
+      const badges = [`<span class="badge">intent: ${escapeHtml(meta.intent || "general")}</span>`, `<span class="badge">cached: ${meta.cached ? "yes" : "no"}</span>`];
       if (latencyMs !== undefined) badges.push(`<span class="badge">${latencyMs} ms</span>`);
       metaRow.innerHTML = badges.join("");
 
       const cardsEl = wrap.querySelector(".cards");
       cardsEl.innerHTML = (meta.cards || []).map(c => `
         <a class="card" href="${escapeHtml(c.route || '#')}" onclick="event.preventDefault()">
-          <div class="card-type">${escapeHtml(c.type || '')}</div>
+          <div class="card-type">${escapeHtml(c.type || '')} ${c.verified ? '✓' : ''}</div>
           <div class="card-title">${escapeHtml(c.title || '')}</div>
           <div class="card-sub">${escapeHtml(c.subtitle || c.route || '')}</div>
-        </a>
-      `).join("");
+        </a>`).join("");
+
+      const confirmSlot = wrap.querySelector(".confirm-slot");
+      if (meta.confirmation && !confirmSlot.dataset.rendered) {
+        confirmSlot.dataset.rendered = "1";
+        const c = meta.confirmation;
+        confirmSlot.innerHTML = `
+          <div class="confirm-box">
+            <strong>${escapeHtml(c.title)}</strong>
+            <div style="font-size:12px;margin-top:4px">${escapeHtml(c.summary)}</div>
+            <div class="confirm-actions">
+              <button class="c-ok">Confirm</button>
+              <button class="secondary c-cancel">Cancel</button>
+              <span class="c-status" style="font-size:12px;align-self:center"></span>
+            </div>
+          </div>`;
+        const okBtn = confirmSlot.querySelector(".c-ok");
+        const cancelBtn = confirmSlot.querySelector(".c-cancel");
+        const statusEl = confirmSlot.querySelector(".c-status");
+        okBtn.onclick = () => confirmHitl(okBtn, c.action_type, c.payload, c.idempotency_key, statusEl);
+        cancelBtn.onclick = () => { confirmSlot.innerHTML = `<div class="badge">Draft cancelled.</div>`; };
+      }
 
       const actionsEl = wrap.querySelector(".actions");
-      actionsEl.innerHTML = (meta.actions || []).map(a => `
-        <a class="action-btn" href="${escapeHtml(a.route || '#')}" onclick="event.preventDefault()">${escapeHtml(a.label || 'Open')}</a>
-      `).join("");
+      actionsEl.innerHTML = (meta.actions || []).map(a =>
+        a.type === "upload_resume"
+          ? `<button class="action-btn" onclick="document.getElementById('resumeFile').click()">${escapeHtml(a.label)}</button>`
+          : `<a class="action-btn" href="${escapeHtml(a.route || '#')}" onclick="event.preventDefault()">${escapeHtml(a.label || 'Open')}</a>`
+      ).join("");
+
+      const sugEl = wrap.querySelector(".suggested");
+      sugEl.innerHTML = (meta.suggested_chips || []).map(ch => `<span class="chip" onclick="sendPreset(this.innerText)">${escapeHtml(ch)}</span>`).join("");
+
+      if (latencyMs !== undefined) {
+        const fbEl = wrap.querySelector(".feedback-bar");
+        const reqId = escapeHtml(meta.request_id || "");
+        fbEl.innerHTML = `<span>Helpful?</span> <button class="secondary" onclick="sendFeedback('${reqId}','up',this.parentElement)">👍</button> <button class="secondary" onclick="sendFeedback('${reqId}','down',this.parentElement)">👎</button>`;
+      }
+    }
+
+    async function uploadResume(input) {
+      if (!input.files || !input.files[0]) return;
+      const file = input.files[0];
+      input.value = "";
+      const userDiv = document.createElement("div");
+      userDiv.className = "msg user";
+      userDiv.textContent = `Uploaded resume: ${file.name}`;
+      chatEl.appendChild(userDiv);
+      const botWrap = createBotMessage();
+      const bodyEl = botWrap.querySelector(".body");
+      bodyEl.textContent = "Analyzing resume...";
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const res = await fetch("/api/ai/resume/analyze", { method: "POST", headers: authHeaders(), body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          bodyEl.textContent = "Error: " + JSON.stringify(data.detail || data);
+          return;
+        }
+        applyMeta(botWrap, { intent: "resume_analyze", cached: false, cards: [], actions: [] }, 0);
+        bodyEl.innerHTML = renderSimpleMarkdown(data.critique || "");
+      } catch (err) {
+        bodyEl.textContent = "Upload error: " + err;
+      }
     }
 
     async function sendMessage() {
       const text = msgInput.value.trim();
-      if (!text) return;
+      if (!text && !pendingFile) return;
+      if (pendingFile) {
+        const file = pendingFile;
+        clearAttachment();
+        msgInput.value = "";
+        sendBtn.disabled = true;
+        const userDiv = document.createElement("div");
+        userDiv.className = "msg user";
+        userDiv.textContent = (text ? text + " " : "") + `[📎 ${file.name}]`;
+        chatEl.appendChild(userDiv);
+        const botWrap = createBotMessage();
+        const bodyEl = botWrap.querySelector(".body");
+        bodyEl.textContent = "Processing attachment safely...";
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("session_id", sessionId);
+        fd.append("question", text || "Summarize this uploaded file.");
+        try {
+          const res = await fetch("/api/ai/media/upload", { method: "POST", headers: authHeaders(), body: fd });
+          const data = await res.json();
+          if (!res.ok) { bodyEl.textContent = "Error: " + JSON.stringify(data.detail || data); }
+          else {
+            applyMeta(botWrap, { intent: "media_qa", cached: false, cards: [], actions: [], request_id: "" }, 0);
+            bodyEl.innerHTML = renderSimpleMarkdown((data.reply || "") + (data.pii_redacted_count ? `\n\n_Privacy: ${data.pii_redacted_count} PII item(s) masked._` : ""));
+          }
+        } catch (err) {
+          bodyEl.textContent = "Upload error: " + err;
+        } finally {
+          sendBtn.disabled = false;
+          msgInput.focus();
+        }
+        return;
+      }
       msgInput.value = "";
       sendBtn.disabled = true;
-
       const userDiv = document.createElement("div");
       userDiv.className = "msg user";
       userDiv.textContent = text;
       chatEl.appendChild(userDiv);
-
       const botWrap = createBotMessage();
       const bodyEl = botWrap.querySelector(".body");
-      const headers = { "Content-Type": "application/json" };
-      const rawJwt = jwtInput.value.trim();
-      if (rawJwt) {
-        headers["Authorization"] = rawJwt.toLowerCase().startsWith("bearer ") ? rawJwt : `Bearer ${rawJwt}`;
-      }
-
       try {
         if (modeSelect.value === "sync") {
           const res = await fetch("/api/ai/chat", {
             method: "POST",
-            headers,
+            headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ message: text, session_id: sessionId, platform: "web" })
           });
           const data = await res.json();
@@ -302,14 +400,12 @@
         } else {
           const res = await fetch("/api/ai/chat/stream", {
             method: "POST",
-            headers,
+            headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ message: text, session_id: sessionId, platform: "web" })
           });
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
-          let buffer = "";
-          let fullText = "";
-          let latestMeta = {};
+          let buffer = "", fullText = "", latestMeta = {};
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
@@ -321,15 +417,9 @@
               if (lines.length < 2) continue;
               const ev = lines[0].replace(/^event:\s*/, "").trim();
               const data = JSON.parse(lines[1].replace(/^data:\s*/, ""));
-              if (ev === "meta") {
-                latestMeta = data;
-                applyMeta(botWrap, latestMeta);
-              } else if (ev === "token") {
-                fullText += data.text || "";
-                bodyEl.innerHTML = renderSimpleMarkdown(fullText);
-              } else if (ev === "done") {
-                applyMeta(botWrap, latestMeta, data.latency_ms);
-              }
+              if (ev === "meta") { latestMeta = data; applyMeta(botWrap, latestMeta); }
+              else if (ev === "token") { fullText += data.text || ""; bodyEl.innerHTML = renderSimpleMarkdown(fullText); }
+              else if (ev === "done") { applyMeta(botWrap, latestMeta, data.latency_ms); }
               chatEl.scrollTop = chatEl.scrollHeight;
             }
           }

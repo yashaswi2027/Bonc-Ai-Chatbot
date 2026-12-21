@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hmac
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from app.config import get_settings
 from app.rag.qdrant_store import get_rag_store
 
 router = APIRouter(prefix="/api/ai/ingest", tags=["Ingestion"])
@@ -27,8 +29,14 @@ class IngestSyncRequest(BaseModel):
 
 
 @router.post("/sync")
-async def ingest_sync(body: IngestSyncRequest) -> dict[str, Any]:
+async def ingest_sync(
+    body: IngestSyncRequest,
+    x_ingest_key: str | None = Header(default=None),
+) -> dict[str, Any]:
     """Webhook called by .NET whenever a product, vendor, or article is created/updated."""
+    expected = get_settings().ingest_service_key
+    if expected and not hmac.compare_digest((x_ingest_key or "").encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Invalid X-Ingest-Key")
     count = await get_rag_store().upsert_documents(
         [doc.model_dump() for doc in body.documents]
     )

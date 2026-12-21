@@ -6,14 +6,18 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.core.llm_factory import get_llm_factory, load_prompts
+from app.core.session_state import SessionState, is_follow_up_modifier
 
 _STOP_WORDS = {
-    "a", "an", "the", "is", "are", "for", "on", "in", "to", "of", "and",
-    "me", "my", "please", "show", "find", "search", "best", "top", "koi",
-    "btao", "dikhao", "karo", "ke", "ka", "ki", "hai", "related", "that",
-    "provide", "with", "about", "latest", "recent", "newest", "relevant",
-    "suggest", "recommend", "based", "interests", "profile", "explain",
-    "difference", "between", "compare", "services", "pricing", "two",
+    "a", "an", "the", "is", "are", "for", "on", "in", "to", "of", "and", "or",
+    "any", "some", "all", "me", "my", "please", "show", "find", "search", "best",
+    "top", "koi", "kya", "btao", "dikhao", "karo", "ke", "ka", "ki", "hai", "hain",
+    "par", "se", "mein", "related", "that", "provide", "with", "about", "topic",
+    "latest", "recent", "newest", "relevant", "suggest", "recommend", "based",
+    "interests", "profile", "explain", "difference", "between", "compare",
+    "services", "pricing", "two", "article", "articles", "blog", "blogs",
+    "job", "jobs", "business", "businesses", "vendor", "vendors", "community",
+    "communities", "product", "products", "available",
 }
 
 _CONCEPT_HINTS = {
@@ -24,7 +28,7 @@ _CONCEPT_HINTS = {
 }
 
 _CITY_PATTERN = re.compile(
-    r"\bin\s+([a-z][a-z\s]{1,24}?)(?=\s+(?:for|with|and|or|under|above|below|latest|recent)\b|[?.!,]|$)",
+    r"\bin\s+([a-z][a-z\s]{1,24}?)(?=\s+(?:for|with|and|or|under|above|below|latest|recent|instead)\b|[?.!,]|$)",
     re.IGNORECASE,
 )
 
@@ -37,6 +41,18 @@ _COMPARE_VS_RE = re.compile(
     re.IGNORECASE,
 )
 
+_CITY_ALIASES = {
+    "luknow": "lucknow",
+    "lko": "lucknow",
+    "bengaluru": "bangalore",
+    "blr": "bangalore",
+    "bombay": "mumbai",
+    "madras": "chennai",
+    "calcutta": "kolkata",
+    "new delhi": "delhi",
+    "ncr": "delhi",
+}
+
 
 @dataclass(frozen=True)
 class RouteDecision:
@@ -45,8 +61,11 @@ class RouteDecision:
     tier: str
     doc_type: str | None = None
     city: str | None = None
+    work_mode: str | None = None
+    experience_years: int | None = None
     sort_by: Literal["relevance", "latest"] = "relevance"
     personalized: bool = False
+    auth_required: bool = False
     compare_items: tuple[str, str] | None = None
 
 
@@ -55,11 +74,15 @@ def _extract_city(message: str) -> str | None:
     if not m:
         return None
     candidate = m.group(1).strip().lower()
-    if candidate in {"india", "pan india", "english", "hindi", "hinglish", "general", "tech"}:
+    if candidate in {
+        "india", "pan india", "english", "hindi", "hinglish", "general", "tech",
+        "this platform", "the platform", "bonc", "bonc network", "the app",
+        "professional english", "last 30 days", "the last 30 days",
+    }:
         return None
-    if any(w in candidate for w in ("business", "company", "market", "industry", "area", "field")):
+    if any(w in candidate for w in ("business", "company", "market", "industry", "area", "field", "platform", "days")):
         return None
-    return candidate
+    return _CITY_ALIASES.get(candidate, candidate)
 
 
 def _extract_doc_type(lower: str) -> str | None:
@@ -71,7 +94,7 @@ def _extract_doc_type(lower: str) -> str | None:
         return "community"
     if any(k in lower for k in ("business", "businesses", "vendor", "vendors", "supplier", "suppliers", "company", "companies", "agency", "agencies", "provider")):
         return "vendor"
-    if any(k in lower for k in ("product", "products", "item", "items", "machinery", "equipment", "packaging")):
+    if any(k in lower for k in ("product", "products", "item", "items", "machinery", "equipment", "packaging", "laptop")):
         return "product"
     return None
 
@@ -97,17 +120,136 @@ def _clean_topic(text: str, city: str | None = None) -> str:
     return " ".join(filtered[:6]) or text.strip()[:80]
 
 
-async def route_query(message: str) -> RouteDecision:
-    """2-stage router: <1ms deterministic slot extraction, Tier-1 LLM only when ambiguous."""
+async def route_query(message: str, state: SessionState | None = None) -> RouteDecision:
+    """2-stage router across all 15 BONC AI features + SessionState follow-up merging."""
     lower = message.lower().strip()
+    mods = is_follow_up_modifier(message)
+
+    if state and mods.get("reset"):
+        state.filters = {"city": None, "work_mode": None, "experience_years": None, "sort_by": "relevance"}
+        state.doc_type = None
+        state.topic = ""
+        state.pending_draft = None
+        return RouteDecision(intent="general", topic="reset", tier="tier1")
+
+    if state and mods.get("ordinal") == "first_two" and len(state.last_result_ids) >= 2 and "compare" in lower:
+        a = state.last_result_titles[0] if state.last_result_titles else state.last_result_ids[0]
+        b = state.last_result_titles[1] if len(state.last_result_titles) > 1 else state.last_result_ids[1]
+        return RouteDecision(
+            intent="compare_entity",
+            topic=f"{a} {b}",
+            tier="tier2",
+            doc_type=state.doc_type,
+            compare_items=(a, b),
+        )
+
+    if state and state.topic and (mods.get("work_mode") or mods.get("experience_years") is not None or mods.get("city")) and not _extract_doc_type(lower):
+        # Pure follow-up refinement on previous search
+        merged_city = mods.get("city") or state.filters.get("city")
+        merged_work = mods.get("work_mode") or state.filters.get("work_mode")
+        merged_exp = mods.get("experience_years") if mods.get("experience_years") is not None else state.filters.get("experience_years")
+        return RouteDecision(
+            intent=state.active_intent if state.active_intent in {"search", "recommend"} else "search",
+            topic=state.topic,
+            tier="tier1",
+            doc_type=state.doc_type,
+            city=merged_city,
+            work_mode=merged_work,
+            experience_years=merged_exp,
+            sort_by=state.filters.get("sort_by", "relevance"),
+        )
+
     city = _extract_city(message)
     doc_type = _extract_doc_type(lower)
+    work_mode = "remote" if re.search(r"\b(remote|wfh)\b", lower) else ("onsite" if "onsite" in lower else None)
+    exp_m = re.search(r"(\d+)\s*\+?\s*(?:yrs?|years?)\s*(?:of\s*)?(?:exp|experience)?", lower)
+    experience_years = int(exp_m.group(1)) if exp_m else None
     sort_by: Literal["relevance", "latest"] = (
         "latest" if any(k in lower for k in ("latest", "recent", "newest")) else "relevance"
     )
-    personalized = any(k in lower for k in ("for me", "my interests", "my profile", "based on my", "mere liye"))
+    personalized = any(k in lower for k in ("for me", "my interests", "my profile", "based on my", "mere liye", "based on my experience"))
     topic = _clean_topic(message, city=city)
 
+    # Feature #15: Write / HITL actions
+    if any(k in lower for k in ("rfq", "request quote", "quick quote", "send enquiry", "enquiry bhej")):
+        return RouteDecision(intent="action_rfq", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("publish a new post", "publish post", "create and publish a post")):
+        return RouteDecision(intent="action_publish_post", topic=topic, tier="tier2", auth_required=True)
+    if any(k in lower for k in ("create and publish a new product", "create product listing", "add a new product")):
+        return RouteDecision(intent="action_create_product", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("create a new community", "create community group", "create a group")):
+        return RouteDecision(intent="action_create_group", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("report an account", "report an issue", "raise a support ticket", "support ticket", "locked out", "hacked")):
+        return RouteDecision(intent="action_support_ticket", topic=topic, tier="tier1", auth_required=False)
+
+    # Feature #5: Profile & Account
+    if any(k in lower for k in ("missing from my profile", "profile completeness", "which details are missing")):
+        return RouteDecision(intent="profile_completeness", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("generate a professional bio", "generate bio", "write bio for my profile")):
+        return RouteDecision(intent="profile_bio", topic=topic, tier="tier2", auth_required=True)
+    if any(k in lower for k in ("update profile", "edit profile", "seo bio", "update my profile", "help me update my profile")):
+        return RouteDecision(intent="action_profile", topic=topic, tier="tier1", auth_required=True)
+
+    # Feature #4: Content Creation
+    if any(k in lower for k in ("create a professional post", "write a post", "draft a post", "suggest a title and hashtags", "rewrite this content", "rewrite:")):
+        return RouteDecision(intent="content_create", topic=topic, tier="tier2")
+
+    # Feature #6: Career Roadmap & Resume
+    if any(k in lower for k in ("career roadmap", "roadmap to transition", "transition from")):
+        return RouteDecision(intent="career_roadmap", topic=topic, tier="tier2")
+    if any(k in lower for k in ("improve my resume", "review my resume", "ats critique", "resume feedback")):
+        return RouteDecision(intent="resume_help", topic=topic, tier="tier2")
+
+    # Feature #7: ICP Potential Customers
+    if any(k in lower for k in ("potential customers", "suggest customers", "find buyers for my business")):
+        return RouteDecision(intent="icp_customers", topic=topic, tier="tier2", auth_required=True)
+
+    # Feature #8: Communication & Bonc.me
+    if any(k in lower for k in ("unread messages", "unread bonc.me", "my unread chats")):
+        return RouteDecision(intent="boncme_unread", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("summarize my conversations", "last week", "summarize bonc.me")):
+        return RouteDecision(intent="boncme_summary", topic=topic, tier="tier2", auth_required=True)
+    if any(k in lower for k in ("forward this post", "forward post", "share this post")):
+        return RouteDecision(intent="boncme_forward", topic=topic, tier="tier1", auth_required=True)
+
+    # Feature #10: Credits & Campaigns
+    if any(k in lower for k in ("available campaigns", "eligible campaigns")):
+        return RouteDecision(intent="campaigns_available", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("campaign report", "performance report of my campaign", "campaign ctr")):
+        return RouteDecision(intent="campaign_report", topic=topic, tier="tier2", auth_required=True)
+    if any(k in lower for k in ("credit", "credits", "credit balance")):
+        return RouteDecision(intent="credits_balance", topic=topic, tier="tier1", auth_required=True)
+
+    # Feature #11: Notifications & Activity
+    if any(k in lower for k in ("unread notifications", "my notifications")):
+        return RouteDecision(intent="notifications", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("pending connection", "connection requests")):
+        return RouteDecision(intent="pending_connections", topic=topic, tier="tier1", auth_required=True)
+    if any(k in lower for k in ("recent activities", "recent activity")):
+        return RouteDecision(intent="recent_activity", topic=topic, tier="tier1", auth_required=True)
+
+    # Feature #12: Analytics & Insights
+    if any(k in lower for k in ("performance of my posts", "most engaging post", "post performance")):
+        return RouteDecision(intent="analytics_posts", topic=topic, tier="tier2", auth_required=True)
+    if any(k in lower for k in ("business enquiries", "analyze my business enquiries", "enquiry funnel")):
+        return RouteDecision(intent="analytics_enquiries", topic=topic, tier="tier2", auth_required=True)
+
+    # Feature #13: Help Center & SOP FAQ (check BEFORE generic search so "guide me how to upload article" hits Help KB)
+    if any(
+        k in lower
+        for k in (
+            "how can i", "how to ", "guide me", "steps to", "process of creating",
+            "verification process", "credit rules", "how do i", "kaise upload",
+            "kaise publish", "kaise banaye",
+        )
+    ):
+        return RouteDecision(intent="help_faq", topic=topic or message, tier="tier1", doc_type="help")
+
+    # Count / Stats queries
+    if any(k in lower for k in ("how many", "total number", "count of", "kitne", "kitni")):
+        return RouteDecision(intent="count", topic=topic, tier="tier1", doc_type=doc_type, city=city)
+
+    # Feature #2: Compare
     if any(k in lower for k in ("compare", "vs", "versus", "difference between")):
         items = _extract_compare_items(message)
         is_concept = False
@@ -128,13 +270,7 @@ async def route_query(message: str) -> RouteDecision:
             compare_items=items,
         )
 
-    if any(k in lower for k in ("rfq", "request quote", "quick quote", "send enquiry", "enquiry bhej")):
-        return RouteDecision(intent="action_rfq", topic=topic, tier="tier1")
-    if any(k in lower for k in ("update profile", "edit profile", "seo bio")):
-        return RouteDecision(intent="action_profile", topic=topic, tier="tier1")
-    if any(k in lower for k in ("credit", "credits", "campaign", "promote", "branding")):
-        return RouteDecision(intent="credits_campaign", topic=topic, tier="tier1")
-
+    # Feature #3: Recommend
     if any(k in lower for k in ("recommend", "suggest", "which one")) or personalized:
         return RouteDecision(
             intent="recommend",
@@ -142,13 +278,15 @@ async def route_query(message: str) -> RouteDecision:
             tier="tier1",
             doc_type=doc_type,
             city=city,
+            work_mode=work_mode,
+            experience_years=experience_years,
             sort_by=sort_by,
             personalized=personalized,
         )
 
+    # Feature #1: Universal Search
     if doc_type is not None or any(
-        k in lower
-        for k in ("search", "find", "show me", "cold chain", "packaging", "logistics", "services", "digital marketing")
+        k in lower for k in ("search", "find", "show me", "cold chain", "packaging", "logistics", "services", "digital marketing")
     ):
         return RouteDecision(
             intent="search",
@@ -156,10 +294,13 @@ async def route_query(message: str) -> RouteDecision:
             tier="tier1",
             doc_type=doc_type,
             city=city,
+            work_mode=work_mode,
+            experience_years=experience_years,
             sort_by=sort_by,
             personalized=personalized,
         )
 
+    # Stage 2: Tier-1 LLM fallback for ambiguous queries
     prompts = load_prompts()
     try:
         raw = await get_llm_factory().complete(
@@ -182,6 +323,8 @@ async def route_query(message: str) -> RouteDecision:
                 tier=tier,
                 doc_type=doc_type,
                 city=city,
+                work_mode=work_mode,
+                experience_years=experience_years,
                 sort_by=sort_by,
                 personalized=personalized,
             )
@@ -194,6 +337,8 @@ async def route_query(message: str) -> RouteDecision:
         tier="tier1",
         doc_type=doc_type,
         city=city,
+        work_mode=work_mode,
+        experience_years=experience_years,
         sort_by=sort_by,
         personalized=personalized,
     )

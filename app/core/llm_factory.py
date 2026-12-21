@@ -51,9 +51,11 @@ class LLMFactory:
     async def complete(
         self,
         system_prompt: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         tier: str = "tier1",
         max_tokens: int | None = None,
+        image_b64: str | None = None,
+        image_mime: str = "image/jpeg",
     ) -> str:
         chunks: list[str] = []
         async for token in self.stream(
@@ -61,6 +63,8 @@ class LLMFactory:
             messages=messages,
             tier=tier,
             max_tokens=max_tokens,
+            image_b64=image_b64,
+            image_mime=image_mime,
         ):
             chunks.append(token)
         return "".join(chunks).strip()
@@ -68,17 +72,21 @@ class LLMFactory:
     async def stream(
         self,
         system_prompt: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         tier: str = "tier1",
         max_tokens: int | None = None,
+        image_b64: str | None = None,
+        image_mime: str = "image/jpeg",
     ) -> AsyncIterator[str]:
         client = self._get_client()
         model = self._model_for_tier(tier)
         limit = max_tokens or self._settings.llm_max_tokens
-        full_messages = [{"role": "system", "content": system_prompt}, *messages]
+        full_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}, *[dict(m) for m in messages]]
         base = self._settings.llm_base_url.rstrip("/")
 
         if self._is_ollama():
+            if image_b64 and len(full_messages) > 1:
+                full_messages[-1]["images"] = [image_b64]
             ollama_root = base.removesuffix("/v1")
             payload: dict[str, Any] = {
                 "model": model,

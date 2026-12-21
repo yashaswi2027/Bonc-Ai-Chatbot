@@ -62,7 +62,12 @@ def decode_user_id_from_token(token: str | None) -> str | None:
     settings = get_settings()
     try:
         if settings.jwt_secret:
-            payload = jwt.decode(raw, settings.jwt_secret, algorithms=["HS256"])
+            kwargs: dict[str, Any] = {"algorithms": ["HS256", "RS256"]}
+            if settings.jwt_issuer:
+                kwargs["issuer"] = settings.jwt_issuer
+            if settings.jwt_audience:
+                kwargs["audience"] = settings.jwt_audience
+            payload = jwt.decode(raw, settings.jwt_secret, **kwargs)
         elif settings.app_profile == "lite":
             payload = jwt.decode(raw, options={"verify_signature": False})
         else:
@@ -167,8 +172,21 @@ class SqlReader:
             "vendor_name": clean_html(row.get("vendor_name") or row.get("company_name") or ""),
             "price": price,
             "skills": skills,
+            "work_mode": clean_html(row.get("work_mode") or ""),
+            "experience_min": int(row["experience_min"]) if row.get("experience_min") is not None else 0,
             "created_at_ts": to_epoch_ts(row.get("published_at") or row.get("created_at")),
         }
+
+    async def ping(self) -> bool:
+        s = get_settings()
+        if not s.sql_configured:
+            return False
+        rows = await self._query("SELECT 1 AS ok")
+        return bool(rows)
+
+    def invalidate_user_context(self, user_id: str) -> None:
+        if user_id:
+            self._user_cache.pop(user_id, None)
 
     async def fetch_all_knowledge_docs(self) -> list[dict[str, Any]]:
         """Read all 5 knowledge views for Qdrant indexing."""
@@ -190,6 +208,8 @@ class SqlReader:
         self,
         query: str,
         city: str | None = None,
+        work_mode: str | None = None,
+        experience_years: int | None = None,
         limit: int = 5,
     ) -> list[dict[str, Any]]:
         tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", query) if len(t) >= 2][:4]
@@ -198,6 +218,12 @@ class SqlReader:
         if city:
             where.append("LOWER(COALESCE(city, '')) LIKE %s")
             params.append(f"%{city.lower()}%")
+        if work_mode:
+            where.append("LOWER(COALESCE(work_mode, '')) LIKE %s")
+            params.append(f"%{work_mode.lower()}%")
+        if experience_years is not None:
+            where.append("COALESCE(experience_min, 0) <= %s")
+            params.append(int(experience_years) + 1)
         if tokens:
             or_parts = []
             for tok in tokens:
@@ -217,6 +243,31 @@ class SqlReader:
         rows = await self._query(sql, tuple(params))
         return [self._normalize_doc(r, "job") for r in rows]
 
+    async def search_products(
+        self,
+        query: str,
+        city: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", query) if len(t) >= 2][:4]
+        where = ["1=1"]
+        params: list[Any] = []
+        if city:
+            where.append("LOWER(COALESCE(city, '')) LIKE %s")
+            params.append(f"%{city.lower()}%")
+        if tokens:
+            or_parts = []
+            for tok in tokens:
+                like = f"%{tok}%"
+                or_parts.append(
+                    "(title LIKE %s OR COALESCE(category, '') LIKE %s OR COALESCE(vendor_name, '') LIKE %s OR COALESCE(content, '') LIKE %s)"
+                )
+                params.extend([like, like, like, like])
+            where.append("(" + " OR ".join(or_parts) + ")")
+        sql = f"SELECT TOP {int(limit)} * FROM dbo.vw_ChatbotProducts WHERE {' AND '.join(where)}"
+        rows = await self._query(sql, tuple(params))
+        return [self._normalize_doc(r, "product") for r in rows]
+
     async def search_articles(
         self,
         query: str,
@@ -226,6 +277,8 @@ class SqlReader:
         tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", query) if len(t) >= 2][:4]
         where = ["1=1"]
         params: list[Any] = []
+        score_exprs: list[str] = ["0"]
+        score_params: list[Any] = []
         if tokens:
             or_parts = []
             for tok in tokens:
@@ -234,17 +287,53 @@ class SqlReader:
                     "(title LIKE %s OR COALESCE(category, '') LIKE %s OR COALESCE(content, '') LIKE %s)"
                 )
                 params.extend([like, like, like])
+                score_exprs.append("CASE WHEN title LIKE %s THEN 3 ELSE 0 END")
+                score_exprs.append("CASE WHEN COALESCE(content, '') LIKE %s THEN 1 ELSE 0 END")
+                score_params.extend([like, like])
             where.append("(" + " OR ".join(or_parts) + ")")
 
-        order_clause = "ORDER BY published_at DESC" if sort_by == "latest" else "ORDER BY published_at DESC"
+        score_sql = " + ".join(score_exprs)
+        order_clause = (
+            f"ORDER BY ({score_sql}) DESC, published_at DESC"
+            if sort_by != "latest"
+            else f"ORDER BY published_at DESC, ({score_sql}) DESC"
+        )
         sql = f"""
             SELECT TOP {int(limit)} *
             FROM dbo.vw_ChatbotArticles
             WHERE {' AND '.join(where)}
             {order_clause}
         """
-        rows = await self._query(sql, tuple(params))
+        rows = await self._query(sql, tuple(params + score_params))
         return [self._normalize_doc(r, "article") for r in rows]
+
+    async def count_entities(
+        self,
+        doc_type: str | None = None,
+        city: str | None = None,
+    ) -> dict[str, int]:
+        """Return live row counts from dbo.vw_Chatbot* views."""
+        view_map = {
+            "product": ("dbo.vw_ChatbotProducts", True),
+            "vendor": ("dbo.vw_ChatbotVendors", True),
+            "article": ("dbo.vw_ChatbotArticles", False),
+            "community": ("dbo.vw_ChatbotCommunities", False),
+            "job": ("dbo.vw_ChatbotJobs", True),
+        }
+        targets = {doc_type: view_map[doc_type]} if doc_type in view_map else view_map
+
+        async def _count_one(dtype: str, view_name: str, has_city: bool) -> tuple[str, int]:
+            if city and has_city:
+                rows = await self._query(
+                    f"SELECT COUNT(*) AS cnt FROM {view_name} WHERE LOWER(COALESCE(city, '')) LIKE %s",
+                    (f"%{city.lower()}%",),
+                )
+            else:
+                rows = await self._query(f"SELECT COUNT(*) AS cnt FROM {view_name}")
+            return dtype, int(rows[0]["cnt"]) if rows else 0
+
+        pairs = await asyncio.gather(*(_count_one(k, v, c) for k, (v, c) in targets.items()))
+        return dict(pairs)
 
     async def search_businesses(
         self,

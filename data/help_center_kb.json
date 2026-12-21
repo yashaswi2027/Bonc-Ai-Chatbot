@@ -1,0 +1,62 @@
+[
+  {
+    "id": "help-business-profile",
+    "doc_type": "help",
+    "title": "How to Create and Verify a Business Profile on BONC",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/profile/edit",
+    "content": "To create a Business Profile on BONC Network: 1. Sign in and open Profile -> Create Business Profile. 2. Fill Business Name, Industry, Category, GST/Registration details, City, and Business Description. 3. Upload verification documents under Business Documents. 4. Submit for verification — Verified businesses receive a Verified badge and appear in BONC search and comparisons."
+  },
+  {
+    "id": "help-create-campaign",
+    "doc_type": "help",
+    "title": "How to Create and Run a Campaign on BONC",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/campaigns",
+    "content": "To create a promotional campaign on BONC: 1. Ensure you have active BONC Credits in your wallet (/credits). 2. Go to Campaigns (/campaigns) and choose an eligible campaign package. 3. Select your target audience (industry, city, category) and creative/post. 4. Review credit cost and launch. Track impressions, clicks, CTR, and enquiries in Campaign Reports."
+  },
+  {
+    "id": "help-credit-rules",
+    "doc_type": "help",
+    "title": "BONC Credit Rules, Expiry, and Billing",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/credits",
+    "content": "BONC Credits are used to run campaigns and promote listings. Credits have an expiry date tied to your subscription plan. Expired credits cannot be used. Automatic credit deduction via chat is disabled for security — all credit purchases and top-ups must be completed through the Billing / Credits page (/credits)."
+  },
+  {
+    "id": "help-verification",
+    "doc_type": "help",
+    "title": "BONC Business Verification Process",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/profile/edit",
+    "content": "Business verification confirms your company identity on BONC Network. Submit valid business registration or GST documents in Profile -> Business Documents. Once approved by the verification team, your status becomes Verified, boosting visibility in supplier search and RFQ matching."
+  },
+  {
+    "id": "help-publish-article",
+    "doc_type": "help",
+    "title": "How to Upload and Publish an Article on BONC Network",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/",
+    "content": "To publish a normal article on BONC Network: 1. Go to the BONC Homepage. 2. Click on the 'BONC Article' option. 3. A popup form will open — fill in your article title, content, category/type, and hashtags (there is no separate article template to select). 4. Review your details and click Publish to make the article live on BONC."
+  },
+  {
+    "id": "help-account-support",
+    "doc_type": "help",
+    "title": "Account, Login, and Support Issue Resolution",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/support",
+    "content": "For login, locked account, or security issues (password, email, phone, KYC, bank details), use Settings -> Security or the verified Support / Contact page (/support). You can also ask BONC Assistant to raise a support ticket by describing your issue category and priority."
+  }
+]

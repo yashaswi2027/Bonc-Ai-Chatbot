@@ -96,6 +96,31 @@ class CacheService:
         self._mem.set(key, current + 1, ttl_sec=65)
         return True
 
+    async def delete_key(self, key: str) -> None:
+        if self._redis is not None:
+            await self._redis.delete(key)
+            return
+        self._mem._store.pop(key, None)
+
+    async def acquire_idempotency(self, key: str, ttl_sec: int = 600) -> tuple[bool, dict[str, Any] | None]:
+        """Atomically acquire an idempotency lock. Returns (acquired, existing_payload)."""
+        full_key = f"idem:{key}"
+        if self._redis is not None:
+            ok = await self._redis.set(full_key, json.dumps({"status": "pending"}), ex=ttl_sec, nx=True)
+            if ok:
+                return True, None
+            raw = await self._redis.get(full_key)
+            return False, (json.loads(raw) if raw else {"status": "pending"})
+
+        existing = self._mem.get(full_key)
+        if existing is not None:
+            return False, existing
+        self._mem.set(full_key, {"status": "pending"}, ttl_sec=ttl_sec)
+        return True, None
+
+    async def set_idempotency_result(self, key: str, result: dict[str, Any], ttl_sec: int = 600) -> None:
+        await self.set_json(f"idem:{key}", result, ttl_sec=ttl_sec)
+
 
 _cache_singleton: CacheService | None = None
 
