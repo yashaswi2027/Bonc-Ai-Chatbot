@@ -225,6 +225,7 @@ async def run_chat_stream(
         cached: bool = False,
     ) -> dict[str, Any]:
         return {
+            "session_id": session_id,
             "intent": intent,
             "doc_type": doc_type,
             "cards": cards or [],
@@ -248,8 +249,8 @@ async def run_chat_stream(
     decision = await route_query(message, state=state)
     active_intent = decision.intent
 
-    # 3) Strict Auth Gate for Protected Intents
-    if decision.auth_required and not user_id:
+    # 3) Auth Gate for Protected Intents (only enforced when REQUIRE_AUTH=true)
+    if settings.require_auth and decision.auth_required and not user_id:
         yield _sse("meta", _meta(active_intent, actions=[{"label": "Sign In to BONC", "route": "/login"}], chips=[]))
         yield _sse("token", {"text": "Yeh feature use karne ke liye please apne BONC account me Sign In karein."})
         yield _sse("done", {"latency_ms": round((time.perf_counter() - started) * 1000, 1), "model_tier": "auth_gate"})
@@ -765,7 +766,7 @@ async def execute_confirmed_action(
         return {"ok": False, "error": f"Unsupported or blocked action_type: {action_type}"}
 
     user_id = decode_user_id_from_token(token)
-    if action_type != "create_support_ticket" and not user_id and get_settings().app_profile != "lite":
+    if get_settings().require_auth and action_type != "create_support_ticket" and not user_id:
         return {"ok": False, "status": 401, "error": "Authentication required to confirm this action."}
 
     cache = get_cache()

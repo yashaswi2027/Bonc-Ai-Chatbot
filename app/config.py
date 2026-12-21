@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     # .NET integration
     bonc_dotnet_base_url: str = "http://127.0.0.1:9000"
     bonc_api_timeout_sec: float = 12.0
+    require_auth: bool = False
     jwt_secret: str = ""
     jwt_issuer: str = ""
     jwt_audience: str = ""
