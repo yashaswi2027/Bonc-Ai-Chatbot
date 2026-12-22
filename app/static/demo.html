@@ -176,6 +176,7 @@
     const jwtInput = document.getElementById("jwtInput");
     const modeSelect = document.getElementById("modeSelect");
     const sessionId = "demo-" + Math.random().toString(36).slice(2, 10);
+    const API_BASE = window.location.pathname.replace(/\/demo\/?$/, "");
     let pendingFile = null;
 
     function selectMedia(input) {
@@ -243,7 +244,7 @@
       btn.disabled = true;
       statusEl.textContent = "Submitting...";
       try {
-        const res = await fetch("/api/ai/chat/confirm-action", {
+        const res = await fetch(`${API_BASE}/api/ai/chat/confirm-action`, {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ action_type: actionType, payload, idempotency_key: idemKey })
@@ -257,7 +258,7 @@
     }
 
     async function sendFeedback(reqId, rating, el) {
-      await fetch("/api/ai/chat/feedback", {
+      await fetch(`${API_BASE}/api/ai/chat/feedback`, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ request_id: reqId, session_id: sessionId, rating })
@@ -331,7 +332,7 @@
       const fd = new FormData();
       fd.append("file", file);
       try {
-        const res = await fetch("/api/ai/resume/analyze", { method: "POST", headers: authHeaders(), body: fd });
+        const res = await fetch(`${API_BASE}/api/ai/resume/analyze`, { method: "POST", headers: authHeaders(), body: fd });
         const data = await res.json();
         if (!res.ok) {
           bodyEl.textContent = "Error: " + JSON.stringify(data.detail || data);
@@ -364,7 +365,7 @@
         fd.append("session_id", sessionId);
         fd.append("question", text || "Summarize this uploaded file.");
         try {
-          const res = await fetch("/api/ai/media/upload", { method: "POST", headers: authHeaders(), body: fd });
+          const res = await fetch(`${API_BASE}/api/ai/media/upload`, { method: "POST", headers: authHeaders(), body: fd });
           const data = await res.json();
           if (!res.ok) { bodyEl.textContent = "Error: " + JSON.stringify(data.detail || data); }
           else {
@@ -389,7 +390,7 @@
       const bodyEl = botWrap.querySelector(".body");
       try {
         if (modeSelect.value === "sync") {
-          const res = await fetch("/api/ai/chat", {
+          const res = await fetch(`${API_BASE}/api/ai/chat`, {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ message: text, session_id: sessionId, platform: "web" })
@@ -398,7 +399,7 @@
           applyMeta(botWrap, data, data.latency_ms);
           bodyEl.innerHTML = renderSimpleMarkdown(data.reply || "");
         } else {
-          const res = await fetch("/api/ai/chat/stream", {
+          const res = await fetch(`${API_BASE}/api/ai/chat/stream`, {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ message: text, session_id: sessionId, platform: "web" })
