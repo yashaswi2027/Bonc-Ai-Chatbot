@@ -175,8 +175,8 @@
     const sendBtn = document.getElementById("sendBtn");
     const jwtInput = document.getElementById("jwtInput");
     const modeSelect = document.getElementById("modeSelect");
-    const sessionId = "demo-" + Math.random().toString(36).slice(2, 10);
     const API_BASE = window.location.pathname.replace(/\/demo\/?$/, "");
+    const sessionId = "demo-" + Math.random().toString(36).slice(2, 10);
     let pendingFile = null;
 
     function selectMedia(input) {
