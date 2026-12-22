@@ -1,0 +1,103 @@
+-- ============================================================================
+-- BONC AI Chatbot — Complete SQL Server Setup & Updates
+-- Run as admin (sa) in SSMS on:
+--   1) RN_BoncNetwork_Staging (to apply view updates)
+--   2) RN_BoncNetwork_Prod    (before Production launch)
+-- ============================================================================
+
+-- Switch to RN_BoncNetwork_Staging OR RN_BoncNetwork_Prod:
+USE RN_BoncNetwork_Staging;
+GO
+
+-- 1) Updated Articles View (includes dbo.Articles + dbo.NetworkArticles + published_at)
+CREATE OR ALTER VIEW dbo.vw_ChatbotArticles AS
+SELECT
+    CAST(Id AS nvarchar(64)) AS id,
+    'article' AS doc_type,
+    Title AS title,
+    COALESCE(ArticleType, 'Article') AS category,
+    'Pan India' AS city,
+    CAST(1 AS bit) AS is_verified,
+    CONCAT(COALESCE(Hashtags, ''), ' ', LEFT(COALESCE(Body, ''), 1000)) AS content,
+    COALESCE(UpdatedAt, CreatedAt) AS published_at,
+    COALESCE('/article/' + NULLIF(Slug, ''), '/article/' + CAST(Id AS nvarchar(64))) AS route
+FROM dbo.Articles
+WHERE ISNULL(IsDeleted, 0) = 0
+  AND Status IN ('Publish', 'Published', 'Active')
+
+UNION ALL
+
+SELECT
+    CAST(Id AS nvarchar(64)) AS id,
+    'article' AS doc_type,
+    Title AS title,
+    COALESCE(ArticleType, 'Network Article') AS category,
+    'Pan India' AS city,
+    CAST(1 AS bit) AS is_verified,
+    CONCAT(COALESCE(Hashtags, ''), ' ', LEFT(COALESCE(Body, ''), 1000)) AS content,
+    COALESCE(UpdatedAt, CreatedAt) AS published_at,
+    COALESCE('/article/' + NULLIF(Slug, ''), '/article/' + CAST(Id AS nvarchar(64))) AS route
+FROM dbo.NetworkArticles
+WHERE ISNULL(IsDeleted, 0) = 0
+  AND Status IN ('Publish', 'Published', 'Active');
+GO
+
+-- 2) Updated Communities View (soft-delete filter + GroupType + Slug)
+CREATE OR ALTER VIEW dbo.vw_ChatbotCommunities AS
+SELECT
+    CAST(Id AS nvarchar(64)) AS id,
+    'community' AS doc_type,
+    GroupName AS title,
+    COALESCE(GroupType, 'Community') AS category,
+    'India' AS city,
+    CAST(1 AS bit) AS is_verified,
+    CONCAT(COALESCE(Description, ''), ' ', COALESCE(Purpose, '')) AS content,
+    COALESCE('/community/' + NULLIF(Slug, ''), '/community/' + CAST(Id AS nvarchar(64))) AS route
+FROM dbo.Groups
+WHERE ISNULL(IsDeleted, 0) = 0;
+GO
+
+-- 3) Ensure least-privilege read-only permissions for bonc_ai_reader
+-- (Uncomment if creating on RN_BoncNetwork_Prod for the first time)
+-- CREATE USER bonc_ai_reader FOR LOGIN bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotProducts TO bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotVendors TO bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotArticles TO bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotCommunities TO bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotJobs TO bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotBusinessServices TO bonc_ai_reader;
+GRANT SELECT ON dbo.vw_ChatbotUserContext TO bonc_ai_reader;
+GO
+
+-- 4) Optional Audit & Feedback Schema (Phase 2 — permanent compliance & training logs)
+IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'ai_chat')
+    EXEC('CREATE SCHEMA ai_chat');
+GO
+
+IF OBJECT_ID('ai_chat.AuditLogs', 'U') IS NULL
+CREATE TABLE ai_chat.AuditLogs (
+    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    RequestId nvarchar(64) NOT NULL,
+    UserIdHash nvarchar(128) NULL,
+    SessionId nvarchar(64) NOT NULL,
+    Intent nvarchar(50) NOT NULL,
+    DocType nvarchar(50) NULL,
+    ModelTier nvarchar(20) NULL,
+    LatencyMs float NULL,
+    ActionType nvarchar(50) NULL,
+    ConfirmationStatus nvarchar(30) NULL,
+    CreatedAt datetime2 DEFAULT SYSUTCDATETIME()
+);
+GO
+
+IF OBJECT_ID('ai_chat.ChatFeedback', 'U') IS NULL
+CREATE TABLE ai_chat.ChatFeedback (
+    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    RequestId nvarchar(64) NULL,
+    SessionId nvarchar(64) NOT NULL,
+    UserIdHash nvarchar(128) NULL,
+    Rating nvarchar(10) NOT NULL,          -- 'up' | 'down'
+    Reason nvarchar(500) NULL,
+    CreatedAt datetime2 DEFAULT SYSUTCDATETIME()
+);
+GO

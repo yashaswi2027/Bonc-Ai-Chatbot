@@ -4,15 +4,19 @@ import asyncio
 import contextlib
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.routes_chat import router as chat_router
 from app.api.routes_ingest import router as ingest_router
 from app.config import get_settings
+from app.core.cache import get_cache
 from app.core.llm_factory import get_llm_factory
+from app.db.sql_reader import get_sql_reader
+from app.rag.qdrant_store import get_rag_store
 from app.tools.bonc_api_client import get_bonc_client
 from scripts.sync_from_sql import sync_sql_to_qdrant
 
@@ -22,9 +26,12 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 async def _periodic_sql_sync() -> None:
     interval = max(60, int(settings.sql_sync_interval_sec))
+    sweep_counter = 0
     while True:
         try:
-            await sync_sql_to_qdrant()
+            # Run tombstone sweep on startup and roughly once per day (every 144 cycles @ 10m)
+            await sync_sql_to_qdrant(sweep_stale=(sweep_counter % 144 == 0))
+            sweep_counter += 1
         except Exception:
             pass
         await asyncio.sleep(interval)
@@ -32,14 +39,11 @@ async def _periodic_sql_sync() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    sync_task: asyncio.Task | None = None
-    if settings.sql_configured:
-        sync_task = asyncio.create_task(_periodic_sql_sync())
+    sync_task = asyncio.create_task(_periodic_sql_sync())
     yield
-    if sync_task is not None:
-        sync_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await sync_task
+    sync_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sync_task
     await get_llm_factory().close()
     await get_bonc_client().close()
 
@@ -48,6 +52,7 @@ app = FastAPI(
     title="BONC Network AI Chatbot",
     version="2.0.0",
     description="Low-RAM & horizontally scalable FastAPI + Qdrant + Qwen AI microservice.",
+    root_path=settings.root_path,
     lifespan=lifespan,
 )
 
@@ -78,3 +83,22 @@ async def health() -> dict[str, str | bool]:
         "cache_backend": settings.cache_backend,
         "sql_configured": settings.sql_configured,
     }
+
+
+@app.get("/ready")
+async def ready() -> JSONResponse:
+    qdrant_ok = await get_rag_store().ping()
+    sql_ok = await get_sql_reader().ping() if settings.sql_configured else True
+    cache_ok = True
+    try:
+        await get_cache().set_json("ready:probe", {"ok": True}, ttl_sec=10)
+    except Exception:
+        cache_ok = False
+    all_ok = qdrant_ok and sql_ok and cache_ok
+    payload: dict[str, Any] = {
+        "status": "ready" if all_ok else "degraded",
+        "qdrant": qdrant_ok,
+        "sql": sql_ok if settings.sql_configured else "not_configured",
+        "cache": cache_ok,
+    }
+    return JSONResponse(content=payload, status_code=200 if all_ok else 503)

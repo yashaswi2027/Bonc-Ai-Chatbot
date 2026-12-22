@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from app.config import get_settings
+from app.core.cache import get_cache
+
+_RESET_RE = re.compile(r"\b(start over|reset|new topic|clear filters)\b", re.IGNORECASE)
+_REMOTE_RE = re.compile(r"\b(only remote|remote only|remote jobs?|wfh|work from home)\b", re.IGNORECASE)
+_EXP_RE = re.compile(r"(\d+)\s*\+?\s*(?:yrs?|years?)\s*(?:of\s*)?(?:exp|experience)?", re.IGNORECASE)
+_ORDINAL_FIRST_TWO_RE = re.compile(r"\b(first two|top two|top 2|both of them)\b", re.IGNORECASE)
+_ORDINAL_SECOND_RE = re.compile(r"\b(second one|2nd one)\b", re.IGNORECASE)
+_ORDINAL_FIRST_RE = re.compile(r"\b(first one|1st one)\b", re.IGNORECASE)
+_CITY_INSTEAD_RE = re.compile(r"\bin\s+([a-z][a-z\s]{1,20}?)\s+instead\b", re.IGNORECASE)
+
+
+@dataclass
+class SessionState:
+    session_id: str
+    user_id: str | None = None
+    active_intent: str = "general"
+    doc_type: str | None = None
+    topic: str = ""
+    filters: dict[str, Any] = field(
+        default_factory=lambda: {
+            "city": None,
+            "work_mode": None,
+            "experience_years": None,
+            "sort_by": "relevance",
+        }
+    )
+    last_result_ids: list[str] = field(default_factory=list)
+    last_result_titles: list[str] = field(default_factory=list)
+    pending_draft: dict[str, Any] | None = None
+    attached_media: dict[str, Any] | None = None
+    language: str = "en"
+    updated_at: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "SessionState":
+        return cls(
+            session_id=str(data.get("session_id", "default")),
+            user_id=data.get("user_id"),
+            active_intent=str(data.get("active_intent", "general")),
+            doc_type=data.get("doc_type"),
+            topic=str(data.get("topic", "")),
+            filters=dict(data.get("filters") or {"city": None, "work_mode": None, "experience_years": None, "sort_by": "relevance"}),
+            last_result_ids=list(data.get("last_result_ids") or []),
+            last_result_titles=list(data.get("last_result_titles") or []),
+            pending_draft=data.get("pending_draft"),
+            attached_media=data.get("attached_media"),
+            language=str(data.get("language", "en")),
+            updated_at=float(data.get("updated_at") or time.time()),
+        )
+
+
+async def load_session_state(session_id: str, user_id: str | None) -> SessionState:
+    cache = get_cache()
+    raw = await cache.get_json(f"sess_state:{session_id}")
+    if isinstance(raw, dict):
+        state = SessionState.from_dict(raw)
+        # Prevent cross-user session leakage
+        if state.user_id and user_id and state.user_id != user_id:
+            return SessionState(session_id=session_id, user_id=user_id)
+        if state.user_id and not user_id:
+            return SessionState(session_id=session_id, user_id=None)
+        if user_id and not state.user_id:
+            state.user_id = user_id
+        return state
+    return SessionState(session_id=session_id, user_id=user_id)
+
+
+async def save_session_state(state: SessionState) -> None:
+    state.updated_at = time.time()
+    ttl = get_settings().session_ttl_sec
+    await get_cache().set_json(f"sess_state:{state.session_id}", state.to_dict(), ttl_sec=ttl)
+
+
+def is_follow_up_modifier(message: str) -> dict[str, Any]:
+    """Detect deterministic follow-up modifiers and ordinals."""
+    mods: dict[str, Any] = {}
+    if _RESET_RE.search(message):
+        mods["reset"] = True
+        return mods
+    if _REMOTE_RE.search(message):
+        mods["work_mode"] = "remote"
+    exp_m = _EXP_RE.search(message)
+    if exp_m:
+        mods["experience_years"] = int(exp_m.group(1))
+    city_m = _CITY_INSTEAD_RE.search(message)
+    if city_m:
+        mods["city"] = city_m.group(1).strip().lower()
+    if _ORDINAL_FIRST_TWO_RE.search(message):
+        mods["ordinal"] = "first_two"
+    elif _ORDINAL_SECOND_RE.search(message):
+        mods["ordinal"] = "second"
+    elif _ORDINAL_FIRST_RE.search(message):
+        mods["ordinal"] = "first"
+    return mods

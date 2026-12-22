@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     app_profile: str = "lite"
     app_host: str = "0.0.0.0"
     app_port: int = 8000
+    root_path: str = ""
     allowed_origins: str = "*"
 
     # LLM settings
@@ -44,6 +45,18 @@ class Settings(BaseSettings):
     bonc_dotnet_base_url: str = "http://127.0.0.1:9000"
     bonc_api_timeout_sec: float = 12.0
     jwt_secret: str = ""
+    jwt_issuer: str = ""
+    jwt_audience: str = ""
+    ingest_service_key: str = ""
+    require_auth: bool = False
+
+    # Session, idempotency & upload limits
+    session_ttl_sec: int = 3600
+    idempotency_ttl_sec: int = 600
+    max_input_chars: int = 2000
+    max_resume_upload_mb: int = 5
+    cache_ttl_anon_faq_sec: int = 180
+    min_rag_score_entity: float = 0.45
 
     # Read-only SQL Server integration (no .NET changes)
     sql_server_host: str = ""
