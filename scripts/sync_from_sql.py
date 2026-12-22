@@ -40,10 +40,12 @@ async def sync_sql_to_qdrant(sweep_stale: bool = False) -> int:
         logger.warning("SQL sync fetched 0 documents from dbo.vw_Chatbot* views.")
         return total
 
-    batch_size = 200
+    batch_size = 64
     rag = get_rag_store()
     for i in range(0, len(docs), batch_size):
         total += await rag.upsert_documents(docs[i : i + batch_size])
+        # Yield briefly so live API requests aren't starved on CPU-constrained VPS hosts
+        await asyncio.sleep(0.1)
 
     if sweep_stale:
         active_keys = {f"{d['doc_type']}:{d['id']}" for d in docs if d.get("id")}

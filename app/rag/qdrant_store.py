@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import uuid
 from dataclasses import dataclass
@@ -106,15 +107,36 @@ class QdrantRAGStore:
             except Exception:
                 pass
 
+    def _client_lock(self):
+        """Serialize access only for local disk Qdrant; HTTP server mode is thread-safe."""
+        if self._settings.qdrant_mode == "server":
+            return contextlib.nullcontext()
+        return self._lock
+
     async def ping(self) -> bool:
         def _ping() -> bool:
-            with self._lock:
+            with self._client_lock():
                 client = self._get_client()
                 return bool(client.get_collections())
         try:
             return await asyncio.to_thread(_ping)
         except Exception:
             return False
+
+    async def count_points(self) -> int:
+        """Return total points currently indexed in the collection (0 if missing or error)."""
+        def _count() -> int:
+            with self._client_lock():
+                client = self._get_client()
+                name = self._settings.qdrant_collection
+                if not client.collection_exists(name):
+                    return 0
+                info = client.get_collection(name)
+                return int(info.points_count or 0)
+        try:
+            return await asyncio.to_thread(_count)
+        except Exception:
+            return 0
 
     async def upsert_documents(self, docs: list[dict[str, Any]]) -> int:
         if not docs:
@@ -155,7 +177,7 @@ class QdrantRAGStore:
             return 0
 
         def _upsert_sync() -> int:
-            with self._lock:
+            with self._client_lock():
                 self._ensure_collection(len(vectors[0]))
                 points = []
                 for doc, vec in zip(cleaned_docs, vectors):
@@ -219,7 +241,7 @@ class QdrantRAGStore:
         target_types = list(doc_types) if doc_types else ([doc_type] if doc_type else [])
 
         def _search_sync() -> list[RetrievedDoc]:
-            with self._lock:
+            with self._client_lock():
                 client = self._get_client()
                 name = self._settings.qdrant_collection
                 if not client.collection_exists(name):
@@ -328,7 +350,7 @@ class QdrantRAGStore:
             return 0
 
         def _sweep_sync() -> int:
-            with self._lock:
+            with self._client_lock():
                 client = self._get_client()
                 name = self._settings.qdrant_collection
                 if not client.collection_exists(name):
