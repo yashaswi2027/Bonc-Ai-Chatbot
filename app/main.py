@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -20,20 +21,31 @@ from app.rag.qdrant_store import get_rag_store
 from app.tools.bonc_api_client import get_bonc_client
 from scripts.sync_from_sql import sync_sql_to_qdrant
 
+logger = logging.getLogger("bonc.main")
 settings = get_settings()
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 async def _periodic_sql_sync() -> None:
-    interval = max(60, int(settings.sql_sync_interval_sec))
+    interval = max(300, int(settings.sql_sync_interval_sec))
+    existing = await get_rag_store().count_points()
+    if existing > 0:
+        logger.info(
+            "Qdrant already has %d indexed points; skipping immediate startup sync (next in %ds).",
+            existing,
+            interval,
+        )
+        await asyncio.sleep(interval)
+
     sweep_counter = 0
     while True:
         try:
-            # Run tombstone sweep on startup and roughly once per day (every 144 cycles @ 10m)
-            await sync_sql_to_qdrant(sweep_stale=(sweep_counter % 144 == 0))
+            # Run tombstone sweep on first sync and roughly once per day
+            cycles_per_day = max(1, 86400 // interval)
+            await sync_sql_to_qdrant(sweep_stale=(sweep_counter % cycles_per_day == 0))
             sweep_counter += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Periodic SQL sync failed (%s): %s", type(exc).__name__, exc)
         await asyncio.sleep(interval)
 
 
