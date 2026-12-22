@@ -206,6 +206,7 @@ class QdrantRAGStore:
         verified_only: bool = False,
         exclude_ids: set[str] | None = None,
         sort_by: Literal["relevance", "latest"] = "relevance",
+        min_semantic_score: float = 0.58,
     ) -> list[RetrievedDoc]:
         vectors = await asyncio.to_thread(self._embed_sync, [query or "bonc"])
         if not vectors:
@@ -269,8 +270,11 @@ class QdrantRAGStore:
                     f"{p.get('skills', '')} {p.get('vendor_name', '')} {p.get('content', '')}"
                 ).lower()
                 kw_hits = sum(1 for k in keywords if k in haystack)
+                base_score = float(pt.score or 0.0)
+                if sort_by != "latest" and kw_hits == 0 and base_score < min_semantic_score:
+                    continue
                 featured_boost = 0.03 if p.get("is_featured") else 0.0
-                hybrid_score = float(pt.score or 0.0) + (0.06 * kw_hits) + featured_boost
+                hybrid_score = base_score + (0.06 * kw_hits) + featured_boost
                 scored.append(
                     RetrievedDoc(
                         id=source_id,
@@ -296,12 +300,30 @@ class QdrantRAGStore:
                 scored.sort(key=lambda d: (d.created_at_ts, d.score), reverse=True)
             else:
                 scored.sort(key=lambda d: d.score, reverse=True)
-            return scored[:top_k]
+            unique: list[RetrievedDoc] = []
+            seen_titles: set[tuple[str, str]] = set()
+            for d in scored:
+                tkey = (d.doc_type, " ".join(d.title.lower().split()))
+                if tkey in seen_titles:
+                    continue
+                seen_titles.add(tkey)
+                unique.append(d)
+                if len(unique) >= top_k:
+                    break
+            return unique
 
         return await asyncio.to_thread(_search_sync)
 
-    async def delete_stale_points(self, active_keys: set[str]) -> int:
-        """Remove indexed catalog points that are no longer active in SQL (tombstone sweep)."""
+    async def delete_stale_points(
+        self,
+        active_keys: set[str],
+        valid_types: set[str] | None = None,
+    ) -> int:
+        """Remove indexed catalog points that are no longer active in SQL (tombstone sweep).
+
+        If valid_types is provided, only sweep doc_types that returned rows so a transient SQL
+        timeout on one view never deletes that entire doc_type from Qdrant.
+        """
         if not active_keys:
             return 0
 
@@ -325,6 +347,8 @@ class QdrantRAGStore:
                         p = pt.payload or {}
                         dtype = str(p.get("doc_type", ""))
                         if dtype == "help":
+                            continue
+                        if valid_types is not None and dtype not in valid_types:
                             continue
                         key = f"{dtype}:{p.get('source_id', '')}"
                         if key not in active_keys:

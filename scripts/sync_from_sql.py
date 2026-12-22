@@ -47,7 +47,8 @@ async def sync_sql_to_qdrant(sweep_stale: bool = False) -> int:
 
     if sweep_stale:
         active_keys = {f"{d['doc_type']}:{d['id']}" for d in docs if d.get("id")}
-        removed = await rag.delete_stale_points(active_keys)
+        valid_types = {str(d["doc_type"]) for d in docs if d.get("doc_type")}
+        removed = await rag.delete_stale_points(active_keys, valid_types=valid_types)
         if removed:
             logger.info("Tombstone sweep removed %d stale Qdrant points.", removed)
 
