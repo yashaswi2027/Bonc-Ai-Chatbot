@@ -84,7 +84,7 @@ def _merge_docs(primary: list[RetrievedDoc], secondary: list[RetrievedDoc], limi
     seen_titles: set[str] = set()
     for d in [*primary, *secondary]:
         id_key = f"{d.doc_type}:{d.id or d.title.lower()}"
-        title_key = f"{d.doc_type}:{d.title.strip().lower()}"
+        title_key = f"{d.doc_type}:{' '.join(d.title.lower().split())}"
         if id_key in seen_ids or title_key in seen_titles:
             continue
         seen_ids.add(id_key)
@@ -541,7 +541,7 @@ async def run_chat_stream(
             direct_reply = f"Aap **{items[0]}** ko kis doosre product ya business ke saath compare karna chahte hain?"
         else:
             searches = [
-                rag.hybrid_search(item, top_k=2, doc_type=decision.doc_type, verified_only=False)
+                rag.hybrid_search(item, top_k=2, doc_type=decision.doc_type, verified_only=False, min_semantic_score=0.45)
                 for item in items if item
             ]
             is_biz_compare = decision.doc_type == "vendor" or any(w in message.lower() for w in ("service", "pricing", "business", "vendor"))
@@ -650,6 +650,20 @@ async def run_chat_stream(
 
         cards = _build_cards(docs, live_items)
         context_text += _format_docs_for_prompt(docs, live_items)
+        if not cards:
+            location_note = f" in **{decision.city.title()}**" if decision.city else ""
+            label_map = {
+                "job": "jobs",
+                "article": "articles",
+                "vendor": "businesses",
+                "product": "products",
+                "community": "communities",
+            }
+            kind = label_map.get(decision.doc_type or "", "listings")
+            direct_reply = (
+                f"No active {kind} matching **{decision.topic}** were found{location_note} on BONC Network right now. "
+                "Try broadening your keywords or removing the city filter."
+            )
         if docs and docs[0].doc_type in {"vendor", "product"}:
             actions.append(
                 build_boncme_deeplink(

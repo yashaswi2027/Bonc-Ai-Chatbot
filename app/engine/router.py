@@ -32,12 +32,24 @@ _CITY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_COMPARE_PREFIX_RE = re.compile(
+    r"(?:difference\s+between|compare)\s+(?:the\s+)?(?:(?:services\s+and\s+pricing|pricing\s+and\s+services|services|pricing|features|specs)\s+of\s+)?",
+    re.IGNORECASE,
+)
 _COMPARE_BETWEEN_RE = re.compile(
-    r"(?:difference\s+between|compare)\s+(.+?)\s+(?:and|vs\.?|versus)\s+(.+?)(?:[?.!]|$)",
+    r"(?:difference\s+between|compare)\s+(?:the\s+)?(?:(?:services\s+and\s+pricing|pricing\s+and\s+services|services|pricing|features|specs)\s+of\s+)?(.+?)\s+(?:and|vs\.?|versus)\s+(.+?)(?:[?.!]|$)",
     re.IGNORECASE,
 )
 _COMPARE_VS_RE = re.compile(
     r"(.+?)\s+(?:vs\.?|versus)\s+(.+?)(?:[?.!]|$)",
+    re.IGNORECASE,
+)
+_ACTION_PROFILE_RE = re.compile(
+    r"\b(?:update|edit|change|improve|rewrite)\s+(?:my\s+)?(?:business\s+)?profile(?:\s+bio)?\b|\bupdate\s+(?:my\s+)?bio\b|\bseo\s+bio\b",
+    re.IGNORECASE,
+)
+_CONTENT_CREATE_RE = re.compile(
+    r"\b(?:create|write|draft)\s+a\s+(?:professional\s+)?post\b|\bsuggest\s+(?:a\s+)?title\s+and\s+hashtags\b|\brewrite\s+(?:this|it|in\b)|\brewrite:|\brephrase\b|\bpolish\s+this\b",
     re.IGNORECASE,
 )
 
@@ -103,9 +115,9 @@ def _extract_compare_items(message: str) -> tuple[str, str] | None:
     m = _COMPARE_BETWEEN_RE.search(message) or _COMPARE_VS_RE.search(message)
     if not m:
         return None
-    a = m.group(1).strip(" .,:;\"'")
+    a = _COMPARE_PREFIX_RE.sub("", m.group(1)).strip(" .,:;\"'")
     b = m.group(2).strip(" .,:;\"'")
-    a = re.sub(r"^(?:the\s+)?(?:services\s+and\s+pricing\s+of|pricing\s+of)\s+", "", a, flags=re.IGNORECASE).strip()
+    a = re.sub(r"^(?:the\s+)?(?:(?:services\s+and\s+pricing|pricing\s+and\s+services|services|pricing)\s+of\s+)?", "", a, flags=re.IGNORECASE).strip()
     if a and b:
         return (a, b)
     return None
@@ -187,11 +199,11 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
         return RouteDecision(intent="profile_completeness", topic=topic, tier="tier1", auth_required=True)
     if any(k in lower for k in ("generate a professional bio", "generate bio", "write bio for my profile")):
         return RouteDecision(intent="profile_bio", topic=topic, tier="tier2", auth_required=True)
-    if any(k in lower for k in ("update profile", "edit profile", "seo bio", "update my profile", "help me update my profile")):
+    if _ACTION_PROFILE_RE.search(message):
         return RouteDecision(intent="action_profile", topic=topic, tier="tier1", auth_required=True)
 
     # Feature #4: Content Creation
-    if any(k in lower for k in ("create a professional post", "write a post", "draft a post", "suggest a title and hashtags", "rewrite this content", "rewrite:")):
+    if _CONTENT_CREATE_RE.search(message):
         return RouteDecision(intent="content_create", topic=topic, tier="tier2")
 
     # Feature #6: Career Roadmap & Resume
