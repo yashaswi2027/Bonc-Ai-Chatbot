@@ -75,6 +75,8 @@ def _sql_dict_to_doc(row: dict[str, Any]) -> RetrievedDoc:
         experience_min=int(row.get("experience_min") or 0),
         is_featured=bool(row.get("is_featured", False)),
         created_at_ts=int(row.get("created_at_ts") or 0),
+        owner_user_id=str(row.get("owner_user_id", "")),
+        image_url=str(row.get("image_url", "")),
     )
 
 
@@ -129,8 +131,17 @@ def _format_docs_for_prompt(
 
 
 def _default_route(doc_type: str, doc_id: str) -> str:
+    if doc_type == "job":
+        return f"/careers/job/{doc_id}"
     prefix = "business" if doc_type == "vendor" else doc_type
     return f"/{prefix}/{doc_id}"
+
+
+def _normalize_route(doc_type: str, doc_id: str, raw_route: str) -> str:
+    route = (raw_route or "").strip()
+    if doc_type == "job" and route.startswith("/job/"):
+        return "/careers" + route
+    return route or _default_route(doc_type, doc_id)
 
 
 def _build_cards(
@@ -150,7 +161,8 @@ def _build_cards(
                 "title": d.title,
                 "subtitle": " • ".join(parts),
                 "verified": d.is_verified,
-                "route": d.route or _default_route(d.doc_type, d.id),
+                "route": _normalize_route(d.doc_type, d.id, d.route),
+                "image_url": d.image_url or None,
                 "score": d.score,
             }
         )
@@ -168,6 +180,7 @@ def _build_cards(
                 "subtitle": " • ".join(parts),
                 "verified": bool(b.get("is_verified", True)),
                 "route": b.get("route") or f"/business/{b.get('id', '')}",
+                "image_url": b.get("image_url") or None,
             }
         )
     for item in live_items[:3]:
@@ -182,6 +195,7 @@ def _build_cards(
                 "subtitle": f"{item.get('vendor_name', '')} • {item.get('city', '')}".strip(" •"),
                 "verified": bool(item.get("is_verified", False)),
                 "route": f"/product/{item.get('id', '')}",
+                "image_url": item.get("image_url") or None,
             }
         )
     return cards[:5]
@@ -250,7 +264,7 @@ async def run_chat_stream(
 
     # 3) Strict Auth Gate for Protected Intents (only when REQUIRE_AUTH=true)
     if settings.require_auth and decision.auth_required and not user_id:
-        yield _sse("meta", _meta(active_intent, actions=[{"label": "Sign In to BONC", "route": "/login"}], chips=[]))
+        yield _sse("meta", _meta(active_intent, actions=[{"type": "auth", "label": "Sign In to BONC", "route": "/login"}], chips=[]))
         yield _sse("token", {"text": "Yeh feature use karne ke liye please apne BONC account me Sign In karein."})
         yield _sse("done", {"latency_ms": round((time.perf_counter() - started) * 1000, 1), "model_tier": "auth_gate"})
         return
@@ -294,7 +308,7 @@ async def run_chat_stream(
             "summary": f"Create B2B Request for Quote for: {decision.topic}",
             "payload": {"requirement": message, "topic": decision.topic, "quantity": "Standard"},
         }
-        actions.append({"label": "Open Quick Quote", "route": "/quick-quote"})
+        actions.append({"type": "deeplink", "label": "Open Quick Quote", "route": "/quick-quote"})
         context_text = f"HITL Confirmation Card attached for RFQ on '{decision.topic}'. Ask user to review and click Confirm before submission."
 
     elif active_intent == "action_profile":
@@ -306,7 +320,7 @@ async def run_chat_stream(
             "summary": "Review Before/After profile bio update before saving",
             "payload": {"bio_note": message},
         }
-        actions.append({"label": "Edit Profile", "route": "/profile/edit"})
+        actions.append({"type": "deeplink", "label": "Edit Profile", "route": "/profile/edit"})
         context_text = "HITL Confirmation Card attached for Business Profile update. Inform user to review the preview and click Confirm."
 
     elif active_intent == "action_publish_post":
@@ -329,7 +343,7 @@ async def run_chat_stream(
             "summary": f"Create product listing: {decision.topic} (Requires Business Profile)",
             "payload": {"name": decision.topic.title(), "description": message, "price": "Price on Request"},
         }
-        actions.append({"label": "Upload Product Images", "route": "/products/new"})
+        actions.append({"type": "deeplink", "label": "Upload Product Images", "route": "/products/new"})
         context_text = f"HITL Confirmation Card attached for product listing '{decision.topic}'. Ask user to verify price/category and click Confirm."
 
     elif active_intent == "action_create_group":
@@ -353,7 +367,7 @@ async def run_chat_stream(
             "summary": f"Raise BONC Support Ticket (priority: {priority})",
             "payload": {"issue_category": "Account/Support", "description": message, "priority": priority},
         }
-        actions.append({"label": "Support Center", "route": "/support"})
+        actions.append({"type": "deeplink", "label": "Support Center", "route": "/support"})
         context_text = f"HITL Confirmation Card attached for Support Ticket (priority: {priority}). Guide user to click Confirm to submit."
 
     elif active_intent == "count":
@@ -401,7 +415,7 @@ async def run_chat_stream(
         prompt_key = "content_create"
         safe_input = message.replace("<user_text>", "").replace("</user_text>", "")
         context_text = f"<user_text>\n{safe_input}\n</user_text>"
-        actions.append({"label": "Create Post", "route": "/posts/new"})
+        actions.append({"type": "deeplink", "label": "Create Post", "route": "/posts/new"})
 
     elif active_intent == "resume_help":
         prompt_key = "rag_answer"
@@ -426,13 +440,13 @@ async def run_chat_stream(
                 context_text = f"Profile Completion: {pct}% | Missing Fields: {missing} | Existing: {ctx}"
             else:
                 context_text = "Profile data temporarily unavailable."
-        actions.append({"label": "Edit Profile", "route": "/profile/edit"})
+        actions.append({"type": "deeplink", "label": "Edit Profile", "route": "/profile/edit"})
 
     elif active_intent == "profile_bio":
         prompt_key = "content_create"
         ctx = await sql.fetch_user_context(user_id) if user_id else None
         context_text = f"User Profile Facts (never invent credentials): {json.dumps(ctx or {})}"
-        actions.append({"label": "Edit Profile", "route": "/profile/edit"})
+        actions.append({"type": "deeplink", "label": "Edit Profile", "route": "/profile/edit"})
 
     elif active_intent == "icp_customers":
         ctx = await sql.fetch_user_context(user_id) if user_id else None
@@ -450,7 +464,7 @@ async def run_chat_stream(
             direct_reply = "Live BONC.me inbox abhi available nahi hai (.NET `/api/bonc-me/threads` check karein)."
         else:
             context_text = f"Unread BONC.me Threads: {json.dumps(data)}"
-            actions.append({"label": "Open BONC.me", "route": "/bonc-me"})
+            actions.append({"type": "deeplink", "label": "Open BONC.me", "route": "/bonc-me"})
 
     elif active_intent == "boncme_summary":
         since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
@@ -483,28 +497,28 @@ async def run_chat_stream(
     elif active_intent == "credits_balance":
         credits_info = await fetch_user_credits(token=token)
         context_text = f"Live User Credit Balance (exact numbers only): {json.dumps(credits_info)}"
-        actions.extend([{"label": "Add Credits", "route": "/credits"}, {"label": "Open Campaigns", "route": "/campaigns"}])
+        actions.extend([{"type": "deeplink", "label": "Add Credits", "route": "/credits"}, {"type": "deeplink", "label": "Open Campaigns", "route": "/campaigns"}])
 
     elif active_intent == "campaigns_available":
         camps = await fetch_available_campaigns(token=token)
         context_text = f"Available Campaigns: {json.dumps(camps or {'note': 'No active campaign packages returned from .NET API.'})}"
-        actions.append({"label": "Open Campaigns", "route": "/campaigns"})
+        actions.append({"type": "deeplink", "label": "Open Campaigns", "route": "/campaigns"})
 
     elif active_intent == "campaign_report":
         prompt_key = "analytics_explain"
         rep = await fetch_campaign_report("latest", token=token)
         context_text = f"Verified Campaign Report Metrics: {json.dumps(rep or {'note': 'No campaign report returned from .NET API.'})}"
-        actions.append({"label": "Open Campaigns", "route": "/campaigns"})
+        actions.append({"type": "deeplink", "label": "Open Campaigns", "route": "/campaigns"})
 
     elif active_intent == "notifications":
         notifs = await fetch_notifications(token=token)
         context_text = f"Unread Notifications: {json.dumps(notifs or {'note': 'No notifications returned from .NET API.'})}"
-        actions.append({"label": "View All Notifications", "route": "/notifications"})
+        actions.append({"type": "deeplink", "label": "View All Notifications", "route": "/notifications"})
 
     elif active_intent == "pending_connections":
-        reqs = await fetch_pending_connections(token=token)
+        reqs = await fetch_pending_connections(token=token, user_id=user_id)
         context_text = f"Pending Connection Requests: {json.dumps(reqs or {'note': 'No pending connection requests returned from .NET API.'})}"
-        actions.append({"label": "Manage Connections", "route": "/connections"})
+        actions.append({"type": "deeplink", "label": "Manage Connections", "route": "/connections"})
 
     elif active_intent == "recent_activity":
         act = await fetch_recent_activity(token=token)
@@ -570,7 +584,7 @@ async def run_chat_stream(
                 "Aapke liye accurate recommendations dene ke liye mujhe aapki **skills / interests** aur "
                 "**preferred city** batayein (ya apna BONC account sign in karein)."
             )
-            actions.append({"label": "Sign In / Edit Profile", "route": "/profile/edit"})
+            actions.append({"type": "deeplink", "label": "Sign In / Edit Profile", "route": "/profile/edit"})
         else:
             query_parts = [decision.topic]
             city_filter = decision.city
@@ -667,7 +681,7 @@ async def run_chat_stream(
         if docs and docs[0].doc_type in {"vendor", "product"}:
             actions.append(
                 build_boncme_deeplink(
-                    vendor_id=docs[0].id,
+                    vendor_id=docs[0].owner_user_id or docs[0].id,
                     vendor_name=docs[0].title,
                     draft_intro=f"Hi {docs[0].title}, I found your profile on BONC Network and would like to discuss {decision.topic}.",
                 )
