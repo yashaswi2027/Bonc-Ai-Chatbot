@@ -158,6 +158,10 @@ class SqlReader:
             if extra and extra not in content:
                 content = f"{extra}. {content}".strip()
 
+        route = str(row.get("route") or f"/{doc_type}/{doc_id}")
+        if doc_type == "job" and route.startswith("/job/"):
+            route = "/careers" + route
+
         return {
             "id": doc_id,
             "doc_type": doc_type,
@@ -168,8 +172,10 @@ class SqlReader:
             "is_verified": bool(row.get("is_verified", True)),
             "is_featured": bool(row.get("is_featured", False)),
             "rating": float(row.get("rating") or 0.0),
-            "route": str(row.get("route") or f"/{doc_type}/{doc_id}"),
+            "route": route,
             "vendor_name": clean_html(row.get("vendor_name") or row.get("company_name") or ""),
+            "owner_user_id": str(row.get("owner_user_id") or "").strip(),
+            "image_url": str(row.get("image_url") or "").strip(),
             "price": price,
             "skills": skills,
             "work_mode": clean_html(row.get("work_mode") or ""),

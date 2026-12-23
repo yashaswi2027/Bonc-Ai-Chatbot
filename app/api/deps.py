@@ -19,5 +19,6 @@ async def enforce_rate_limit(request: Request) -> str | None:
         raise HTTPException(
             status_code=429,
             detail="Too many requests. Please wait a few seconds.",
+            headers={"Retry-After": "60"},
         )
     return authorization

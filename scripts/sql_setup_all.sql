@@ -57,7 +57,23 @@ FROM dbo.Groups
 WHERE ISNULL(IsDeleted, 0) = 0;
 GO
 
--- 3) Ensure least-privilege read-only permissions for bonc_ai_reader
+-- 3) Updated Jobs View (routes use /careers/job/{slug|id} to match frontend)
+-- NOTE: If dbo.Jobs uses a different slug column name, adjust NULLIF(Slug, '') accordingly.
+-- CREATE OR ALTER VIEW dbo.vw_ChatbotJobs AS ... (see DBA view definition; ensure route = COALESCE('/careers/job/' + NULLIF(Slug, ''), '/careers/job/' + CAST(Id AS nvarchar(64))))
+
+-- 4) Frontend-requested View Additions for Products & Vendors (DBA / .NET DB team)
+--   a) dbo.vw_ChatbotProducts:
+--      - Ensure route uses Slug (not PRD... UniqueId): COALESCE('/product/' + NULLIF(bp.Slug, ''), '/product/' + bp.UniqueId)
+--      - Expose owner_user_id (c.UserRowId) so "Continue in BONC.me" opens /bonc-me/chat/{owner_user_id}
+--      - Expose image_url (product thumbnail URL) if available in B2BProducts / ProductImages
+--   b) dbo.vw_ChatbotVendors:
+--      - Expose owner_user_id (c.UserRowId) for BONC.me chat deep-link
+--      - Expose image_url (company logo URL) if available in Company
+--   c) dbo.vw_ChatbotCommunities:
+--      - Already exposes route = COALESCE('/community/' + NULLIF(Slug, ''), '/community/' + CAST(Id AS nvarchar(64)))
+--      - Verify dbo.Groups has active rows (IsDeleted = 0) and run Qdrant sync after updating.
+
+-- 5) Ensure least-privilege read-only permissions for bonc_ai_reader
 -- (Uncomment if creating on RN_BoncNetwork_Prod for the first time)
 -- CREATE USER bonc_ai_reader FOR LOGIN bonc_ai_reader;
 GRANT SELECT ON dbo.vw_ChatbotProducts TO bonc_ai_reader;

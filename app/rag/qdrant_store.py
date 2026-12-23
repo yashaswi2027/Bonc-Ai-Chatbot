@@ -36,6 +36,8 @@ class RetrievedDoc:
     route: str = ""
     score: float = 0.0
     vendor_name: str = ""
+    owner_user_id: str = ""
+    image_url: str = ""
     price: str = ""
     skills: str = ""
     work_mode: str = ""
@@ -141,6 +143,8 @@ class QdrantRAGStore:
                     "content": content,
                     "skills": skills,
                     "vendor_name": vendor_name,
+                    "owner_user_id": str(d.get("owner_user_id", "") or "").strip(),
+                    "image_url": str(d.get("image_url", "") or "").strip(),
                     "price": price,
                     "work_mode": clean_html(d.get("work_mode", "")).lower(),
                     "experience_min": int(d.get("experience_min") or 0),
@@ -178,6 +182,8 @@ class QdrantRAGStore:
                                 "rating": float(doc.get("rating", 0.0)),
                                 "route": str(doc.get("route", "")),
                                 "vendor_name": doc["vendor_name"],
+                                "owner_user_id": doc["owner_user_id"],
+                                "image_url": doc["image_url"],
                                 "price": doc["price"],
                                 "skills": doc["skills"],
                                 "work_mode": doc["work_mode"],
@@ -288,6 +294,8 @@ class QdrantRAGStore:
                         route=str(p.get("route", "")),
                         score=round(hybrid_score, 4),
                         vendor_name=str(p.get("vendor_name", "")),
+                        owner_user_id=str(p.get("owner_user_id", "")),
+                        image_url=str(p.get("image_url", "")),
                         price=str(p.get("price", "")),
                         skills=str(p.get("skills", "")),
                         work_mode=doc_work,
