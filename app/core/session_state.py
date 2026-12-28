@@ -36,14 +36,33 @@ class SessionState:
     last_result_titles: list[str] = field(default_factory=list)
     pending_draft: dict[str, Any] | None = None
     attached_media: dict[str, Any] | None = None
+    attached_files: list[dict[str, Any]] = field(default_factory=list)
     language: str = "en"
     updated_at: float = field(default_factory=time.time)
+
+    def add_attached_file(self, entry: dict[str, Any], max_files: int = 5) -> None:
+        """Append an uploaded file to session memory (deduped by filename, FIFO capped)."""
+        fname = str(entry.get("filename") or "").strip().lower()
+        if fname:
+            self.attached_files = [
+                f for f in self.attached_files
+                if str(f.get("filename") or "").strip().lower() != fname
+            ]
+        self.attached_files.append(entry)
+        if len(self.attached_files) > max_files:
+            self.attached_files = self.attached_files[-max_files:]
+        # Keep legacy single-file pointer synced to the latest upload
+        self.attached_media = entry
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SessionState":
+        legacy_media = data.get("attached_media")
+        files = [f for f in (data.get("attached_files") or []) if isinstance(f, dict)]
+        if not files and isinstance(legacy_media, dict):
+            files = [legacy_media]
         return cls(
             session_id=str(data.get("session_id", "default")),
             user_id=data.get("user_id"),
@@ -54,7 +73,8 @@ class SessionState:
             last_result_ids=list(data.get("last_result_ids") or []),
             last_result_titles=list(data.get("last_result_titles") or []),
             pending_draft=data.get("pending_draft"),
-            attached_media=data.get("attached_media"),
+            attached_media=legacy_media if isinstance(legacy_media, dict) else (files[-1] if files else None),
+            attached_files=files,
             language=str(data.get("language", "en")),
             updated_at=float(data.get("updated_at") or time.time()),
         )

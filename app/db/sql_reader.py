@@ -20,6 +20,26 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 
+_NON_PRICE_VALUES = frozenset({"0", "0.0", "0.00", "inr 0", "inr 0.00", "yes", "no", "true", "false", "n/a", "na", "null", "none"})
+
+
+def normalize_price(val: Any) -> str:
+    """Normalize empty/zero/boolean flag prices (e.g. B2BProducts.CustomizedPrice='Yes') to 'Price on Request'."""
+    price = str(val or "").strip()
+    if not price or price.lower() in _NON_PRICE_VALUES:
+        return "Price on Request"
+    return price
+
+
+def normalize_article_route(route: str, doc_type: str, source: str = "") -> str:
+    """Ensure NetworkArticles routes carry ?source=network so mobile/web opens the right article table."""
+    clean_route = (route or "").strip()
+    if doc_type == "article" and source.strip().lower() == "network" and "source=network" not in clean_route.lower():
+        sep = "&" if "?" in clean_route else "?"
+        return f"{clean_route}{sep}source=network"
+    return clean_route
+
+
 def clean_html(text: Any) -> str:
     """Strip HTML tags, unescape entities, and collapse whitespace."""
     if not text:
@@ -142,10 +162,10 @@ class SqlReader:
         category = clean_html(row.get("category") or "")
         city = clean_html(row.get("city") or "")
         content = clean_html(row.get("content") or "")
-        price = str(row.get("price") or row.get("salary_display") or "").strip()
-        if price in {"0", "0.0", "0.00", "INR 0", "INR 0.00"}:
-            price = "Price on Request"
+        price = normalize_price(row.get("price") or row.get("salary_display"))
         skills = clean_html(row.get("skills") or "")
+        source = str(row.get("source") or "").strip().lower()
+        route = normalize_article_route(str(row.get("route") or f"/{doc_type}/{doc_id}"), doc_type, source)
         if doc_type == "job":
             meta_parts = [
                 str(row.get("company_name") or "").strip(),
@@ -168,7 +188,8 @@ class SqlReader:
             "is_verified": bool(row.get("is_verified", True)),
             "is_featured": bool(row.get("is_featured", False)),
             "rating": float(row.get("rating") or 0.0),
-            "route": str(row.get("route") or f"/{doc_type}/{doc_id}"),
+            "route": route,
+            "source": source,
             "vendor_name": clean_html(row.get("vendor_name") or row.get("company_name") or ""),
             "price": price,
             "skills": skills,
