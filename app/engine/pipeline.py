@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -54,6 +55,46 @@ ALLOWED_ACTIONS = frozenset({
     "forward_post",
     "create_support_ticket",
 })
+
+
+def format_attached_media_context(
+    files: list[dict[str, Any]],
+    max_total_chars: int = 6000,
+) -> tuple[str, str | None, str]:
+    """Build combined prompt context for all uploaded files in a session within a char budget.
+
+    Returns (context_text, latest_image_b64, latest_image_mime).
+    """
+    if not files:
+        return "", None, "image/jpeg"
+
+    doc_files = [f for f in files if f.get("media_kind") != "image"]
+    per_doc_budget = max(800, max_total_chars // max(1, len(doc_files))) if doc_files else max_total_chars
+    blocks: list[str] = []
+    latest_image_b64: str | None = None
+    latest_image_mime = "image/jpeg"
+
+    for idx, media in enumerate(files, start=1):
+        fname = str(media.get("filename") or f"file_{idx}").replace('"', "'")
+        if media.get("media_kind") == "image":
+            latest_image_b64 = media.get("image_b64") or latest_image_b64
+            latest_image_mime = str(media.get("mime_type") or latest_image_mime)
+            blocks.append(f"Uploaded Image #{idx}: {fname} (never reveal private phone/email/IDs from image).")
+        else:
+            safe_doc = (
+                str(media.get("text") or "")
+                .replace("<attached_media", "")
+                .replace("</attached_media>", "")
+            )[:per_doc_budget]
+            blocks.append(f'Uploaded Document #{idx} ({fname}):\n<attached_media filename="{fname}">\n{safe_doc}\n</attached_media>')
+
+    return "\n\n".join(blocks), latest_image_b64, latest_image_mime
+
+
+_MEDIA_REF_RE = re.compile(
+    r"\b(?:files?|documents?|docs?|pdfs?|images?|photos?|pictures?|screenshots?|uploaded|attachments?)\b",
+    re.IGNORECASE,
+)
 
 
 def _sql_dict_to_doc(row: dict[str, Any]) -> RetrievedDoc:
@@ -187,6 +228,78 @@ def _build_cards(
     return cards[:5]
 
 
+_SOCIAL_INTENTS = frozenset({"greeting", "smalltalk_thanks", "smalltalk_bye", "bot_identity"})
+
+_HINDI_SOCIAL_HINTS = (
+    "namaste", "namaskar", "pranam", "salaam", "salam",
+    "kaise", "kya haal", "shukriya", "dhanyawad", "dhanyavaad",
+    "alvida", "tum kaun", "aap kaun", "tumhara naam", "apna parichay",
+)
+
+_COUNT_LABELS = {
+    "article": ("article", "articles"),
+    "job": ("job", "jobs"),
+    "product": ("product", "products"),
+    "vendor": ("business", "businesses"),
+    "community": ("community", "communities"),
+}
+
+
+def _direct_social_reply(intent: str, message: str) -> str:
+    lower = message.lower().strip()
+    is_hindi = any(h in lower for h in _HINDI_SOCIAL_HINTS)
+
+    if intent == "greeting":
+        if is_hindi:
+            return "Namaste! Main BONC Assistant hoon, BONC Network ka AI assistant. Batayein, aaj main aapki kya madad kar sakta hoon?"
+        if "good morning" in lower:
+            return "Good morning! I'm BONC Assistant, your AI assistant on BONC Network. How can I help you today?"
+        if "good afternoon" in lower:
+            return "Good afternoon! I'm BONC Assistant, your AI assistant on BONC Network. How can I help you today?"
+        if "good evening" in lower:
+            return "Good evening! I'm BONC Assistant, your AI assistant on BONC Network. How can I help you today?"
+        return "Hello! I'm BONC Assistant, your AI assistant on BONC Network. How can I help you today?"
+
+    if intent == "smalltalk_thanks":
+        if is_hindi:
+            return "Aapka swagat hai! Aur kuch madad chahiye ho to batayein."
+        if any(k in lower for k in ("thank", "thx", "ty")):
+            return "You're welcome! Let me know if you need anything else."
+        return "Got it! Let me know whenever you need help."
+
+    if intent == "smalltalk_bye":
+        if is_hindi:
+            return "Alvida! Zarurat ho to kabhi bhi wapas aayein."
+        return "Goodbye! Feel free to reach out anytime on BONC Network."
+
+    # bot_identity
+    if is_hindi:
+        return "Main BONC Assistant hoon — BONC Network ka AI assistant. Batayein, kis cheez mein madad chahiye?"
+    return "I'm BONC Assistant, the AI assistant for BONC Network. How can I help you today?"
+
+
+def _format_count_reply(counts: dict[str, int], doc_type: str | None, city: str | None) -> str:
+    if not counts:
+        return "Live database counts are temporarily unavailable. Please try again shortly."
+    city_suffix = f" in **{city.title()}**" if city else ""
+    if doc_type and doc_type in counts:
+        n = counts[doc_type]
+        singular, plural = _COUNT_LABELS.get(doc_type, (doc_type, f"{doc_type}s"))
+        word = singular if n == 1 else plural
+        return f"There {'is' if n == 1 else 'are'} currently **{n}** {word}{city_suffix} on BONC Network."
+    parts = []
+    for k, n in counts.items():
+        singular, plural = _COUNT_LABELS.get(k, (k, f"{k}s"))
+        parts.append(f"**{n}** {singular if n == 1 else plural}")
+    if len(parts) == 1:
+        joined = parts[0]
+    elif len(parts) == 2:
+        joined = f"{parts[0]} and {parts[1]}"
+    else:
+        joined = ", ".join(parts[:-1]) + f", and {parts[-1]}"
+    return f"Currently on BONC Network{city_suffix}, there are {joined}."
+
+
 def _suggested_chips(intent: str, doc_type: str | None) -> list[str]:
     if intent == "search" and doc_type == "job":
         return ["Only remote", "2 years exp", "Compare first two"]
@@ -247,6 +360,14 @@ async def run_chat_stream(
     state = await load_session_state(session_id, user_id)
     decision = await route_query(message, state=state)
     active_intent = decision.intent
+
+    # Fast deterministic path for greetings / smalltalk / identity (no LLM, no Qdrant, no cards, preserve session state)
+    if active_intent in _SOCIAL_INTENTS:
+        reply = _direct_social_reply(active_intent, message)
+        yield _sse("meta", _meta(active_intent, chips=[]))
+        yield _sse("token", {"text": reply})
+        yield _sse("done", {"latency_ms": round((time.perf_counter() - started) * 1000, 1), "model_tier": "deterministic"})
+        return
 
     # 3) Strict Auth Gate for Protected Intents (only when REQUIRE_AUTH=true)
     if settings.require_auth and decision.auth_required and not user_id:
@@ -358,13 +479,7 @@ async def run_chat_stream(
 
     elif active_intent == "count":
         counts = await sql.count_entities(doc_type=decision.doc_type, city=decision.city)
-        city_label = f" in {decision.city.title()}" if decision.city else ""
-        summary_lines = [f"- {k.title()}s{city_label}: {v}" for k, v in counts.items()]
-        context_text = (
-            f"Live BONC SQL Database Counts{city_label}:\n" + "\n".join(summary_lines)
-            if counts
-            else "Live SQL database counts are currently unavailable."
-        )
+        direct_reply = _format_count_reply(counts, decision.doc_type, decision.city)
 
     # --- Data-backed & LLM-narrated Flows ---
     docs: list[RetrievedDoc] = []
@@ -373,10 +488,14 @@ async def run_chat_stream(
     attached_image_b64: str | None = None
     attached_image_mime: str = "image/jpeg"
 
-    has_media = bool(state.attached_media)
+    attached_files = state.attached_files or ([state.attached_media] if state.attached_media else [])
+    has_media = bool(attached_files)
     asks_about_media = has_media and (
         active_intent == "general"
-        or any(k in message.lower() for k in ("file", "document", "doc", "pdf", "image", "photo", "picture", "screenshot", "uploaded", "attachment", "this"))
+        or (
+            active_intent in {"search", "compare_entity", "compare_concept", "recommend"}
+            and bool(_MEDIA_REF_RE.search(message))
+        )
     )
 
     if active_intent in {
@@ -385,17 +504,10 @@ async def run_chat_stream(
     }:
         pass
 
-    elif asks_about_media and state.attached_media:
+    elif asks_about_media and attached_files:
         active_intent = "media_qa"
         prompt_key = "media_qa"
-        media = state.attached_media
-        if media.get("media_kind") == "image":
-            attached_image_b64 = media.get("image_b64")
-            attached_image_mime = media.get("mime_type", "image/jpeg")
-            context_text = f"Uploaded Image: {media.get('filename', 'image')} (never reveal private phone/email/IDs from image)."
-        else:
-            safe_doc = str(media.get("text", "")).replace("<attached_media>", "").replace("</attached_media>", "")
-            context_text = f"Uploaded Document ({media.get('filename', 'doc')}):\n<attached_media>\n{safe_doc}\n</attached_media>"
+        context_text, attached_image_b64, attached_image_mime = format_attached_media_context(attached_files)
 
     elif active_intent == "content_create":
         prompt_key = "content_create"
@@ -404,8 +516,7 @@ async def run_chat_stream(
         actions.append({"label": "Create Post", "route": "/posts/new"})
 
     elif active_intent == "resume_help":
-        prompt_key = "rag_answer"
-        context_text = "User wants resume critique/ATS improvement. Guide them to click the Attach/Resume button (PDF/DOCX, max 5 MB, unlocked) or paste their resume text here."
+        direct_reply = "Please upload your resume (**PDF/DOCX, max 5 MB, unlocked**) using the **Resume** button below, and I'll share a concise ATS review with improvements."
         actions.append({"label": "Upload Resume (PDF/DOCX)", "route": "/api/ai/resume/analyze", "type": "upload_resume"})
 
     elif active_intent == "career_roadmap":
@@ -522,6 +633,11 @@ async def run_chat_stream(
         prompt_key = "analytics_explain"
         enq = await fetch_enquiry_analytics("30d", token=token)
         context_text = f"Verified 30d Business Enquiries Funnel: {json.dumps(enq or {'note': 'No enquiry analytics returned from .NET API.'})}"
+
+    elif active_intent == "general":
+        # Keep conversational fallback lightweight: never hit Qdrant or .NET product search or attach random cards.
+        prompt_key = "general"
+        context_text = "General conversational message. Respond warmly and concisely without listing platform menus."
 
     elif active_intent == "help_faq":
         docs = await rag.hybrid_search(decision.topic or message, top_k=3, doc_type="help")
@@ -700,9 +816,20 @@ async def run_chat_stream(
     # Stream LLM Response (with error event + graceful card fallback)
     prompts = load_prompts()
     base_prompt = prompts.get(prompt_key, prompts["rag_answer"])
-    system_prompt = f"{base_prompt}\n\nBONC Context:\n{context_text or 'No matching records found.'}"
+    system_prompt = (
+        base_prompt
+        if active_intent == "general"
+        else f"{base_prompt}\n\nBONC Context:\n{context_text or 'No matching records found.'}"
+    )
     history = await cache.get_history(session_id)
     messages = [*history[-6:], {"role": "user", "content": message}]
+    max_tok_by_intent = {
+        "general": 120,
+        "search": 180,
+        "recommend": 180,
+        "help_faq": 200,
+    }
+    intent_max_tokens = max_tok_by_intent.get(active_intent)
 
     collected: list[str] = []
     try:
@@ -710,6 +837,7 @@ async def run_chat_stream(
             system_prompt=system_prompt,
             messages=messages,
             tier=decision.tier,
+            max_tokens=intent_max_tokens,
             image_b64=attached_image_b64,
             image_mime=attached_image_mime,
         ):

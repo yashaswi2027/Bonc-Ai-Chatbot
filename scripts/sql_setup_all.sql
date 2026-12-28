@@ -9,7 +9,7 @@
 USE RN_BoncNetwork_Staging;
 GO
 
--- 1) Updated Articles View (includes dbo.Articles + dbo.NetworkArticles + published_at)
+-- 1) Updated Articles View (includes dbo.Articles + dbo.NetworkArticles + published_at + source)
 CREATE OR ALTER VIEW dbo.vw_ChatbotArticles AS
 SELECT
     CAST(Id AS nvarchar(64)) AS id,
@@ -20,7 +20,8 @@ SELECT
     CAST(1 AS bit) AS is_verified,
     CONCAT(COALESCE(Hashtags, ''), ' ', LEFT(COALESCE(Body, ''), 1000)) AS content,
     COALESCE(UpdatedAt, CreatedAt) AS published_at,
-    COALESCE('/article/' + NULLIF(Slug, ''), '/article/' + CAST(Id AS nvarchar(64))) AS route
+    COALESCE('/article/' + NULLIF(Slug, ''), '/article/' + CAST(Id AS nvarchar(64))) AS route,
+    'bonc' AS source
 FROM dbo.Articles
 WHERE ISNULL(IsDeleted, 0) = 0
   AND Status IN ('Publish', 'Published', 'Active')
@@ -36,11 +37,21 @@ SELECT
     CAST(1 AS bit) AS is_verified,
     CONCAT(COALESCE(Hashtags, ''), ' ', LEFT(COALESCE(Body, ''), 1000)) AS content,
     COALESCE(UpdatedAt, CreatedAt) AS published_at,
-    COALESCE('/article/' + NULLIF(Slug, ''), '/article/' + CAST(Id AS nvarchar(64))) AS route
+    COALESCE('/article/' + NULLIF(Slug, ''), '/article/' + CAST(Id AS nvarchar(64))) + '?source=network' AS route,
+    'network' AS source
 FROM dbo.NetworkArticles
 WHERE ISNULL(IsDeleted, 0) = 0
   AND Status IN ('Publish', 'Published', 'Active');
 GO
+
+-- NOTE for DBA / .NET team on dbo.vw_ChatbotProducts:
+-- 1) 2,526 / 2,563 products in Stage come from dbo.B2BProducts, which has NO GUID column
+--    and empty Slug values (only Id: int and UniqueId: PRD...).
+--    Fix options:
+--      (a) Allow .NET GetBySlug endpoint to also resolve B2BProducts.UniqueId (PRD...), OR
+--      (b) Backfill valid Slug values in dbo.B2BProducts and re-sync Qdrant.
+-- 2) B2BProducts.CustomizedPrice stores 'Yes'/'No' flags (2,258 rows in Stage), not prices.
+--    Ensure vw_ChatbotProducts maps non-numeric Yes/No values to 'Price on Request'.
 
 -- 2) Updated Communities View (soft-delete filter + GroupType + Slug)
 CREATE OR ALTER VIEW dbo.vw_ChatbotCommunities AS

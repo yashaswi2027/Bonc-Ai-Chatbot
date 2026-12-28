@@ -21,7 +21,7 @@ from qdrant_client.models import (
 )
 
 from app.config import get_settings
-from app.db.sql_reader import clean_html, to_epoch_ts
+from app.db.sql_reader import clean_html, normalize_article_route, normalize_price, to_epoch_ts
 
 
 @dataclass
@@ -150,9 +150,10 @@ class QdrantRAGStore:
             content = clean_html(d.get("content", ""))
             skills = clean_html(d.get("skills", ""))
             vendor_name = clean_html(d.get("vendor_name", ""))
-            price = str(d.get("price", "") or "").strip()
-            if price in {"0", "0.0", "0.00", "INR 0", "INR 0.00"}:
-                price = "Price on Request"
+            price = normalize_price(d.get("price")) if d.get("price") is not None and str(d.get("price")).strip() else ""
+            doc_type = str(d.get("doc_type", "product"))
+            source = str(d.get("source", "") or "").strip().lower()
+            route = normalize_article_route(str(d.get("route", "")), doc_type, source)
             cleaned_docs.append(
                 {
                     **d,
@@ -164,6 +165,8 @@ class QdrantRAGStore:
                     "skills": skills,
                     "vendor_name": vendor_name,
                     "price": price,
+                    "source": source,
+                    "route": route,
                     "work_mode": clean_html(d.get("work_mode", "")).lower(),
                     "experience_min": int(d.get("experience_min") or 0),
                     "is_featured": bool(d.get("is_featured", False)),
@@ -199,6 +202,7 @@ class QdrantRAGStore:
                                 "is_featured": doc["is_featured"],
                                 "rating": float(doc.get("rating", 0.0)),
                                 "route": str(doc.get("route", "")),
+                                "source": str(doc.get("source", "")),
                                 "vendor_name": doc["vendor_name"],
                                 "price": doc["price"],
                                 "skills": doc["skills"],
@@ -307,10 +311,10 @@ class QdrantRAGStore:
                         city=doc_city,
                         is_verified=bool(p.get("is_verified", True)),
                         rating=float(p.get("rating", 0.0)),
-                        route=str(p.get("route", "")),
+                        route=normalize_article_route(str(p.get("route", "")), str(p.get("doc_type", "product")), str(p.get("source", ""))),
                         score=round(hybrid_score, 4),
                         vendor_name=str(p.get("vendor_name", "")),
-                        price=str(p.get("price", "")),
+                        price=normalize_price(p.get("price")) if str(p.get("price") or "").strip() else "",
                         skills=str(p.get("skills", "")),
                         work_mode=doc_work,
                         experience_min=doc_exp,

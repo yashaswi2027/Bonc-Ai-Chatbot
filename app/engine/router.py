@@ -53,6 +53,34 @@ _CONTENT_CREATE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Pure conversational / smalltalk patterns (anchored so mixed queries like
+# "hello, find Flutter jobs" still route to search instead of greeting).
+_GREETING_RE = re.compile(
+    r"^(?:h+i+|h+e+l+o+|h+e+y+|hola|sup|yo|namaste|namaskar|pranam|salaam|salam|"
+    r"good\s*(?:morning|afternoon|evening|day)|kaise\s*ho|kya\s*haal(?:\s*hai)?)"
+    r"(?:\s+(?:there|bonc|assistant|bonc\s*assistant|bot|ai|team|friend|sir|mam|ma'am|ji|bhai|everyone|all))*"
+    r"(?:\s*,?\s*(?:how\s+are\s+you|how's\s+it\s+going|kaise\s+ho|kya\s+haal\s+hai))?"
+    r"[\s!.,?]*$",
+    re.IGNORECASE,
+)
+_THANKS_RE = re.compile(
+    r"^(?:thanks?(?:\s+you)?(?:\s+(?:so\s+much|a\s+lot|very\s+much|bonc|assistant|bot|team|ji|bhai))?|"
+    r"thx|ty|shukriya|dhanyawad|dhanyavaad|ok+|okay+|got\s+it|understood|great|awesome|cool|nice|perfect|fine)"
+    r"[\s!.,?]*$",
+    re.IGNORECASE,
+)
+_BYE_RE = re.compile(
+    r"^(?:bye+|goodbye|good\s*bye|good\s*night|gn|see\s+you(?:\s+soon|\s+later)?|take\s+care|tc|tata|alvida|cya)"
+    r"(?:\s+(?:bonc|assistant|bot|friend|ji))?[\s!.,?]*$",
+    re.IGNORECASE,
+)
+_IDENTITY_RE = re.compile(
+    r"^(?:who\s+are\s+you|what\s+are\s+you|what(?:'s|\s+is)\s+your\s+name|introduce\s+yourself|"
+    r"tum\s+kaun\s+ho|aap\s+kaun\s+ho|tumhara\s+naam\s+kya\s+hai|apna\s+parichay\s+do)"
+    r"[\s!.,?]*$",
+    re.IGNORECASE,
+)
+
 _CITY_ALIASES = {
     "luknow": "lucknow",
     "lko": "lucknow",
@@ -143,6 +171,16 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
         state.topic = ""
         state.pending_draft = None
         return RouteDecision(intent="general", topic="reset", tier="tier1")
+
+    # Fast deterministic path for pure greetings, thanks, farewells, and identity (0ms, no LLM/RAG)
+    if _GREETING_RE.match(lower):
+        return RouteDecision(intent="greeting", topic="greeting", tier="tier1")
+    if _THANKS_RE.match(lower):
+        return RouteDecision(intent="smalltalk_thanks", topic="thanks", tier="tier1")
+    if _BYE_RE.match(lower):
+        return RouteDecision(intent="smalltalk_bye", topic="bye", tier="tier1")
+    if _IDENTITY_RE.match(lower):
+        return RouteDecision(intent="bot_identity", topic="identity", tier="tier1")
 
     if state and mods.get("ordinal") == "first_two" and len(state.last_result_ids) >= 2 and "compare" in lower:
         a = state.last_result_titles[0] if state.last_result_titles else state.last_result_ids[0]
@@ -319,7 +357,7 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             system_prompt=prompts["router"],
             messages=[{"role": "user", "content": message}],
             tier="tier1",
-            max_tokens=60,
+            max_tokens=40,
         )
         start, end = raw.find("{"), raw.rfind("}")
         if start != -1 and end > start:

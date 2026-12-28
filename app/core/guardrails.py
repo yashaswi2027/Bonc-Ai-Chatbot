@@ -80,10 +80,7 @@ def check_input_guardrails(message: str, max_chars: int | None = None) -> Guardr
         return GuardrailResult(
             allowed=False,
             reason="empty_or_emoji",
-            reply=(
-                "Namaste! Main BONC Assistant hoon — aap mujhse B2B products, verified suppliers, "
-                "jobs, articles, communities, ya RFQs ke baare mein puch sakte hain."
-            ),
+            reply="Hello! I'm BONC Assistant. How can I help you today?",
         )
 
     lower = stripped.lower()

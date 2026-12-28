@@ -18,7 +18,7 @@ from app.core.media_parser import parse_uploaded_media
 from app.core.resume_parser import ResumeParseError, parse_resume_bytes
 from app.core.session_state import load_session_state, save_session_state
 from app.db.sql_reader import decode_user_id_from_token
-from app.engine.pipeline import execute_confirmed_action, run_chat_stream
+from app.engine.pipeline import execute_confirmed_action, format_attached_media_context, run_chat_stream
 
 router = APIRouter(prefix="/api/ai", tags=["AI Chat"])
 feedback_log = logging.getLogger("bonc.feedback")
@@ -156,7 +156,7 @@ async def analyze_resume(
             system_prompt=system_prompt,
             messages=[{"role": "user", "content": "Analyze my resume and suggest ATS improvements."}],
             tier="tier2",
-            max_tokens=450,
+            max_tokens=320,
         )
     except Exception:
         critique = (
@@ -188,35 +188,39 @@ async def upload_media(
         raise HTTPException(status_code=422, detail={"code": exc.code, "message": exc.message}) from exc
 
     state = await load_session_state(session_id, user_id)
-    state.attached_media = {
+    new_entry = {
         "filename": media.filename,
         "media_kind": media.media_kind,
         "mime_type": media.mime_type,
         "text": media.text,
         "image_b64": media.image_b64,
     }
+    state.add_attached_file(new_entry)
     await save_session_state(state)
 
+    attached_names = [str(f.get("filename", "file")) for f in state.attached_files]
     reply = ""
     if question.strip():
         prompts = load_prompts()
-        if media.media_kind == "image":
-            sys_prompt = f"{prompts['media_qa']}\n\nUploaded Image: {media.filename}"
-        else:
-            safe_doc = media.text.replace("<attached_media>", "").replace("</attached_media>", "")
-            sys_prompt = f"{prompts['media_qa']}\n\n<attached_media>\n{safe_doc}\n</attached_media>"
+        media_context, img_b64, img_mime = format_attached_media_context(state.attached_files)
+        sys_prompt = f"{prompts['media_qa']}\n\n{media_context}"
         try:
             raw_reply = await get_llm_factory().complete(
                 system_prompt=sys_prompt,
                 messages=[{"role": "user", "content": question.strip()}],
                 tier="tier2",
-                max_tokens=400,
-                image_b64=media.image_b64 or None,
-                image_mime=media.mime_type,
+                max_tokens=220,
+                image_b64=img_b64,
+                image_mime=img_mime,
             )
             reply = check_output_guardrails(raw_reply)
         except Exception:
             reply = f"File '{media.filename}' uploaded safely (PII redacted: {media.pii_redacted_count}). LLM server is offline right now."
+    elif len(attached_names) > 1:
+        reply = (
+            f"'{media.filename}' attached ({len(attached_names)} files in this chat: {', '.join(attached_names)}). "
+            f"PII items masked: {media.pii_redacted_count}. Ask any question about these files."
+        )
     else:
         reply = f"'{media.filename}' attached ({media.media_kind}). PII items masked: {media.pii_redacted_count}. Ab is file/image ke baare mein koi bhi sawaal puchein."
 
@@ -225,6 +229,8 @@ async def upload_media(
         "filename": media.filename,
         "media_kind": media.media_kind,
         "pii_redacted_count": media.pii_redacted_count,
+        "attached_files_count": len(attached_names),
+        "attached_filenames": attached_names,
         "reply": reply,
     }
 
