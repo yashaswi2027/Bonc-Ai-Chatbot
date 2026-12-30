@@ -37,6 +37,8 @@ class RetrievedDoc:
     route: str = ""
     score: float = 0.0
     vendor_name: str = ""
+    owner_user_id: str = ""
+    image_url: str = ""
     price: str = ""
     skills: str = ""
     work_mode: str = ""
@@ -150,8 +152,13 @@ class QdrantRAGStore:
             content = clean_html(d.get("content", ""))
             skills = clean_html(d.get("skills", ""))
             vendor_name = clean_html(d.get("vendor_name", ""))
-            price = normalize_price(d.get("price")) if d.get("price") is not None and str(d.get("price")).strip() else ""
             doc_type = str(d.get("doc_type", "product"))
+            raw_price = d.get("price")
+            if doc_type == "product":
+                price = normalize_price(raw_price) if raw_price is not None and str(raw_price).strip() else ""
+            else:
+                cleaned_p = str(raw_price or "").strip()
+                price = "" if cleaned_p.lower() == "price on request" else cleaned_p
             source = str(d.get("source", "") or "").strip().lower()
             route = normalize_article_route(str(d.get("route", "")), doc_type, source)
             cleaned_docs.append(
@@ -164,6 +171,8 @@ class QdrantRAGStore:
                     "content": content,
                     "skills": skills,
                     "vendor_name": vendor_name,
+                    "owner_user_id": str(d.get("owner_user_id", "") or "").strip(),
+                    "image_url": str(d.get("image_url", "") or "").strip(),
                     "price": price,
                     "source": source,
                     "route": route,
@@ -204,6 +213,8 @@ class QdrantRAGStore:
                                 "route": str(doc.get("route", "")),
                                 "source": str(doc.get("source", "")),
                                 "vendor_name": doc["vendor_name"],
+                                "owner_user_id": doc["owner_user_id"],
+                                "image_url": doc["image_url"],
                                 "price": doc["price"],
                                 "skills": doc["skills"],
                                 "work_mode": doc["work_mode"],
@@ -314,7 +325,9 @@ class QdrantRAGStore:
                         route=normalize_article_route(str(p.get("route", "")), str(p.get("doc_type", "product")), str(p.get("source", ""))),
                         score=round(hybrid_score, 4),
                         vendor_name=str(p.get("vendor_name", "")),
-                        price=normalize_price(p.get("price")) if str(p.get("price") or "").strip() else "",
+                        owner_user_id=str(p.get("owner_user_id", "")),
+                        image_url=str(p.get("image_url", "")),
+                        price=normalize_price(p.get("price")) if str(p.get("price") or "").strip() and str(p.get("doc_type", "product")) == "product" else (str(p.get("price", "")).strip() if str(p.get("price", "")).strip().lower() != "price on request" else ""),
                         skills=str(p.get("skills", "")),
                         work_mode=doc_work,
                         experience_min=doc_exp,

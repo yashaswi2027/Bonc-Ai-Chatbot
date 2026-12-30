@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from google.protobuf.internal.well_known_types import Any
 import json
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Literal
 
 from app.core.llm_factory import get_llm_factory, load_prompts
@@ -107,6 +109,7 @@ class RouteDecision:
     personalized: bool = False
     auth_required: bool = False
     compare_items: tuple[str, str] | None = None
+    response_depth: Literal["brief", "detailed"] = "brief"
 
 
 def _extract_city(message: str) -> str | None:
@@ -151,6 +154,47 @@ def _extract_compare_items(message: str) -> tuple[str, str] | None:
     return None
 
 
+def _fuzzy_overlap(msg_words: set[str], title_words: set[str]) -> int:
+    count = 0
+    for tw in title_words:
+        if tw in msg_words or any(SequenceMatcher(None, mw, tw).ratio() >= 0.78 for mw in msg_words):
+            count += 1
+    return count
+
+
+def _matches_previous_item(message: str, state: SessionState | None) -> bool:
+    """Return True if the user is asking specifically about one of the previously shown cards (typo-tolerant)."""
+    if not state or not state.last_result_docs:
+        return False
+    msg_words = set(re.findall(r"[a-z0-9]+", message.lower())) - _STOP_WORDS
+    if len(msg_words) < 2:
+        return False
+    for doc in state.last_result_docs:
+        title_words = set(re.findall(r"[a-z0-9]+", str(doc.get("title", "")).lower())) - _STOP_WORDS
+        if not title_words:
+            continue
+        overlap = _fuzzy_overlap(msg_words, title_words)
+        if overlap >= 3 or (len(title_words) <= 4 and overlap >= 2):
+            return True
+    return False
+
+
+def _infer_response_depth(message: str, intent: str, mods: dict[str, Any]) -> Literal["brief", "detailed"]:
+    """Judge whether the user expects a crisp brief answer or a detailed explanation from the query itself."""
+    if mods.get("detailed") or intent in {
+        "compare_entity", "compare_concept", "career_roadmap",
+        "resume_help", "analytics_posts", "analytics_enquiries", "content_create",
+    }:
+        return "detailed"
+    lower = message.lower()
+    words = lower.split()
+    if any(k in lower for k in ("why ", "how ", "what are the steps", "difference", "pros and cons", "benefits of", "ingredients", "process of", "kaise")):
+        return "detailed"
+    if len(words) >= 12 and ("?" in message or " and " in lower):
+        return "detailed"
+    return "brief"
+
+
 def _clean_topic(text: str, city: str | None = None) -> str:
     cleaned_text = text.lower()
     if city:
@@ -169,18 +213,24 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
         state.filters = {"city": None, "work_mode": None, "experience_years": None, "sort_by": "relevance"}
         state.doc_type = None
         state.topic = ""
+        state.last_result_ids = []
+        state.last_result_titles = []
+        state.last_result_docs = []
+        state.last_compare_items = []
         state.pending_draft = None
         return RouteDecision(intent="general", topic="reset", tier="tier1")
 
     # Fast deterministic path for pure greetings, thanks, farewells, and identity (0ms, no LLM/RAG)
     if _GREETING_RE.match(lower):
-        return RouteDecision(intent="greeting", topic="greeting", tier="tier1")
+        return RouteDecision(intent="greeting", topic="greeting", tier="tier1", response_depth="brief")
     if _THANKS_RE.match(lower):
-        return RouteDecision(intent="smalltalk_thanks", topic="thanks", tier="tier1")
+        return RouteDecision(intent="smalltalk_thanks", topic="thanks", tier="tier1", response_depth="brief")
     if _BYE_RE.match(lower):
-        return RouteDecision(intent="smalltalk_bye", topic="bye", tier="tier1")
+        return RouteDecision(intent="smalltalk_bye", topic="bye", tier="tier1", response_depth="brief")
     if _IDENTITY_RE.match(lower):
-        return RouteDecision(intent="bot_identity", topic="identity", tier="tier1")
+        return RouteDecision(intent="bot_identity", topic="identity", tier="tier1", response_depth="brief")
+    if mods.get("done_chatting"):
+        return RouteDecision(intent="conversation_done", topic="done", tier="tier1", doc_type=state.doc_type if state else None, response_depth="brief")
 
     if state and mods.get("ordinal") == "first_two" and len(state.last_result_ids) >= 2 and "compare" in lower:
         a = state.last_result_titles[0] if state.last_result_titles else state.last_result_ids[0]
@@ -193,7 +243,28 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             compare_items=(a, b),
         )
 
-    if state and state.topic and (mods.get("work_mode") or mods.get("experience_years") is not None or mods.get("city")) and not _extract_doc_type(lower):
+    if state and (mods.get("attribute_followup") or mods.get("detailed") or _matches_previous_item(message, state)) and (
+        state.last_result_docs
+        or state.active_intent in {"help_faq", "compare_entity", "compare_concept", "media_qa"}
+    ) and "compare" not in lower:
+        return RouteDecision(
+            intent="followup_qa",
+            topic=state.topic or _clean_topic(message),
+            tier="tier2" if mods.get("detailed") else "tier1",
+            doc_type=state.doc_type,
+            city=state.filters.get("city"),
+            work_mode=state.filters.get("work_mode"),
+            experience_years=state.filters.get("experience_years"),
+            sort_by=state.filters.get("sort_by", "relevance"),
+            response_depth=_infer_response_depth(message, "followup_qa", mods),
+        )
+
+    if state and state.topic and (
+        mods.get("work_mode")
+        or mods.get("experience_years") is not None
+        or mods.get("city")
+        or any(k in lower for k in ("more options", "show more", "aur dikhao", "aur options"))
+    ) and not _extract_doc_type(lower):
         # Pure follow-up refinement on previous search
         merged_city = mods.get("city") or state.filters.get("city")
         merged_work = mods.get("work_mode") or state.filters.get("work_mode")
@@ -293,7 +364,13 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             "kaise publish", "kaise banaye",
         )
     ):
-        return RouteDecision(intent="help_faq", topic=topic or message, tier="tier1", doc_type="help")
+        return RouteDecision(
+            intent="help_faq",
+            topic=topic or message,
+            tier="tier1",
+            doc_type="help",
+            response_depth=_infer_response_depth(message, "help_faq", mods),
+        )
 
     # Count / Stats queries
     if any(k in lower for k in ("how many", "total number", "count of", "kitne", "kitni")):
@@ -318,10 +395,11 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             sort_by=sort_by,
             personalized=personalized,
             compare_items=items,
+            response_depth="detailed",
         )
 
     # Feature #3: Recommend
-    if any(k in lower for k in ("recommend", "suggest", "which one")) or personalized:
+    if any(k in lower for k in ("recommend", "suggest")) or personalized:
         return RouteDecision(
             intent="recommend",
             topic=topic,
@@ -332,6 +410,7 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             experience_years=experience_years,
             sort_by=sort_by,
             personalized=personalized,
+            response_depth=_infer_response_depth(message, "recommend", mods),
         )
 
     # Feature #1: Universal Search
@@ -348,6 +427,7 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             experience_years=experience_years,
             sort_by=sort_by,
             personalized=personalized,
+            response_depth=_infer_response_depth(message, "search", mods),
         )
 
     # Stage 2: Tier-1 LLM fallback for ambiguous queries
@@ -366,7 +446,11 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             if intent == "compare":
                 intent = "compare_entity"
             llm_topic = str(parsed.get("topic") or topic)
-            tier = "tier2" if intent.startswith("compare") else "tier1"
+            llm_depth = str(parsed.get("depth") or "").lower()
+            depth: Literal["brief", "detailed"] = (
+                "detailed" if llm_depth == "detailed" else _infer_response_depth(message, intent, mods)
+            )
+            tier = "tier2" if intent.startswith("compare") or depth == "detailed" else "tier1"
             return RouteDecision(
                 intent=intent,
                 topic=llm_topic,
@@ -377,6 +461,7 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
                 experience_years=experience_years,
                 sort_by=sort_by,
                 personalized=personalized,
+                response_depth=depth,
             )
     except Exception:
         pass

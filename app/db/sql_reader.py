@@ -162,10 +162,14 @@ class SqlReader:
         category = clean_html(row.get("category") or "")
         city = clean_html(row.get("city") or "")
         content = clean_html(row.get("content") or "")
-        price = normalize_price(row.get("price") or row.get("salary_display"))
+        raw_price = row.get("price") or row.get("salary_display")
+        price = (
+            normalize_price(raw_price)
+            if doc_type == "product" or (raw_price is not None and str(raw_price).strip())
+            else ""
+        )
         skills = clean_html(row.get("skills") or "")
         source = str(row.get("source") or "").strip().lower()
-        route = normalize_article_route(str(row.get("route") or f"/{doc_type}/{doc_id}"), doc_type, source)
         if doc_type == "job":
             meta_parts = [
                 str(row.get("company_name") or "").strip(),
@@ -177,6 +181,11 @@ class SqlReader:
             extra = " | ".join(p for p in meta_parts if p)
             if extra and extra not in content:
                 content = f"{extra}. {content}".strip()
+
+        raw_route = str(row.get("route") or f"/{doc_type}/{doc_id}")
+        if doc_type == "job" and raw_route.startswith("/job/"):
+            raw_route = "/careers" + raw_route
+        route = normalize_article_route(raw_route, doc_type, source)
 
         return {
             "id": doc_id,
@@ -191,6 +200,8 @@ class SqlReader:
             "route": route,
             "source": source,
             "vendor_name": clean_html(row.get("vendor_name") or row.get("company_name") or ""),
+            "owner_user_id": str(row.get("owner_user_id") or "").strip(),
+            "image_url": str(row.get("image_url") or "").strip(),
             "price": price,
             "skills": skills,
             "work_mode": clean_html(row.get("work_mode") or ""),

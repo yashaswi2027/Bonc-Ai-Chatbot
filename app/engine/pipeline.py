@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from typing import Any
 
 from app.config import get_settings
@@ -116,6 +117,8 @@ def _sql_dict_to_doc(row: dict[str, Any]) -> RetrievedDoc:
         experience_min=int(row.get("experience_min") or 0),
         is_featured=bool(row.get("is_featured", False)),
         created_at_ts=int(row.get("created_at_ts") or 0),
+        owner_user_id=str(row.get("owner_user_id", "")),
+        image_url=str(row.get("image_url", "")),
     )
 
 
@@ -136,6 +139,13 @@ def _merge_docs(primary: list[RetrievedDoc], secondary: list[RetrievedDoc], limi
     return merged
 
 
+def _clean_price(price: str | None) -> str:
+    val = (price or "").strip()
+    if val.lower() in {"", "yes", "no", "true", "false", "n/a", "na", "null", "none", "0", "0.0", "0.00", "inr 0", "inr 0.00"}:
+        return ""
+    return val
+
+
 def _format_docs_for_prompt(
     docs: list[RetrievedDoc],
     live_items: list[dict[str, Any]],
@@ -144,7 +154,8 @@ def _format_docs_for_prompt(
     lines: list[str] = []
     for d in docs[:5]:
         verified_label = "Yes" if d.is_verified else "No"
-        price_part = f" | Price/Salary: {d.price}" if d.price else ""
+        cleaned_price = _clean_price(d.price)
+        price_part = f" | Price/Salary: {cleaned_price}" if cleaned_price else ""
         vendor_part = f" | By: {d.vendor_name}" if d.vendor_name else ""
         mode_part = f" | Mode: {d.work_mode}" if d.work_mode else ""
         lines.append(
@@ -170,8 +181,17 @@ def _format_docs_for_prompt(
 
 
 def _default_route(doc_type: str, doc_id: str) -> str:
+    if doc_type == "job":
+        return f"/careers/job/{doc_id}"
     prefix = "business" if doc_type == "vendor" else doc_type
     return f"/{prefix}/{doc_id}"
+
+
+def _normalize_route(doc_type: str, doc_id: str, raw_route: str) -> str:
+    route = (raw_route or "").strip()
+    if doc_type == "job" and route.startswith("/job/"):
+        return "/careers" + route
+    return route or _default_route(doc_type, doc_id)
 
 
 def _build_cards(
@@ -183,7 +203,7 @@ def _build_cards(
     seen_titles: set[str] = set()
     for d in docs[:5]:
         seen_titles.add(d.title.lower())
-        parts = [p for p in (d.vendor_name or d.category, d.city, d.price, d.work_mode) if p]
+        parts = [p for p in (d.vendor_name or d.category, d.city, _clean_price(d.price), d.work_mode) if p]
         cards.append(
             {
                 "type": d.doc_type,
@@ -191,7 +211,8 @@ def _build_cards(
                 "title": d.title,
                 "subtitle": " • ".join(parts),
                 "verified": d.is_verified,
-                "route": d.route or _default_route(d.doc_type, d.id),
+                "route": _normalize_route(d.doc_type, d.id, d.route),
+                "image_url": d.image_url or None,
                 "score": d.score,
             }
         )
@@ -209,6 +230,7 @@ def _build_cards(
                 "subtitle": " • ".join(parts),
                 "verified": bool(b.get("is_verified", True)),
                 "route": b.get("route") or f"/business/{b.get('id', '')}",
+                "image_url": b.get("image_url") or None,
             }
         )
     for item in live_items[:3]:
@@ -223,12 +245,13 @@ def _build_cards(
                 "subtitle": f"{item.get('vendor_name', '')} • {item.get('city', '')}".strip(" •"),
                 "verified": bool(item.get("is_verified", False)),
                 "route": f"/product/{item.get('id', '')}",
+                "image_url": item.get("image_url") or None,
             }
         )
     return cards[:5]
 
 
-_SOCIAL_INTENTS = frozenset({"greeting", "smalltalk_thanks", "smalltalk_bye", "bot_identity"})
+_SOCIAL_INTENTS = frozenset({"greeting", "smalltalk_thanks", "smalltalk_bye", "bot_identity", "conversation_done"})
 
 _HINDI_SOCIAL_HINTS = (
     "namaste", "namaskar", "pranam", "salaam", "salam",
@@ -272,6 +295,11 @@ def _direct_social_reply(intent: str, message: str) -> str:
             return "Alvida! Zarurat ho to kabhi bhi wapas aayein."
         return "Goodbye! Feel free to reach out anytime on BONC Network."
 
+    if intent == "conversation_done":
+        if is_hindi:
+            return "Aapka swagat hai! Aur kuch madad chahiye ho to kabhi bhi puchein."
+        return "You're welcome! Feel free to ask anytime on BONC Network."
+
     # bot_identity
     if is_hindi:
         return "Main BONC Assistant hoon — BONC Network ka AI assistant. Batayein, kis cheez mein madad chahiye?"
@@ -301,15 +329,69 @@ def _format_count_reply(counts: dict[str, int], doc_type: str | None, city: str 
 
 
 def _suggested_chips(intent: str, doc_type: str | None) -> list[str]:
+    if intent == "greeting":
+        return ["Search products", "Search jobs", "Latest AI articles", "Find businesses"]
     if intent == "search" and doc_type == "job":
-        return ["Only remote", "2 years exp", "Compare first two"]
+        return ["More info on 1st", "Only remote", "Compare first two", "Enough, thanks"]
     if intent == "search" and doc_type in {"product", "vendor"}:
-        return ["Compare first two", "Verified only", "Create RFQ"]
+        return ["More info on 1st", "Compare first two", "Show more options", "Enough, thanks"]
     if intent == "search" and doc_type == "article":
-        return ["Latest AI articles", "Create post from this"]
+        return ["Summarize 1st one", "Latest AI articles", "Enough, thanks"]
+    if intent == "search" and doc_type == "community":
+        return ["More info on 1st", "Show more options", "Enough, thanks"]
+    if intent in {"followup_qa", "compare_entity", "compare_concept", "recommend", "help_faq"}:
+        return ["Show more options", "Enough, thanks"]
     if intent == "content_create":
         return ["Make it shorter", "Publish this post"]
     return []
+
+
+def _serialize_docs_for_state(docs: list[RetrievedDoc], cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_id = {d.id: d for d in docs if d.id}
+    saved: list[dict[str, Any]] = []
+    for c in cards[:5]:
+        d = by_id.get(c.get("id", ""))
+        saved.append({
+            "id": str(c.get("id", "")),
+            "doc_type": str(c.get("type", "product")),
+            "title": str(c.get("title", "")),
+            "vendor_name": d.vendor_name if d else "",
+            "category": d.category if d else "",
+            "city": d.city if d else "",
+            "price": d.price if d else "",
+            "work_mode": d.work_mode if d else "",
+            "experience_min": d.experience_min if d else 0,
+            "is_verified": bool(c.get("verified", False)),
+            "content": (d.content[:400] if d else str(c.get("subtitle", ""))),
+            "route": str(c.get("route", "")),
+            "owner_user_id": d.owner_user_id if d else "",
+            "image_url": c.get("image_url") or "",
+        })
+    return saved
+
+
+def _docs_from_state(rows: list[dict[str, Any]]) -> list[RetrievedDoc]:
+    return [
+        RetrievedDoc(
+            id=str(r.get("id", "")),
+            doc_type=str(r.get("doc_type", "product")),
+            title=str(r.get("title", "BONC Item")),
+            content=str(r.get("content", "")),
+            category=str(r.get("category", "")),
+            city=str(r.get("city", "")),
+            is_verified=bool(r.get("is_verified", False)),
+            rating=0.0,
+            route=str(r.get("route", "")),
+            score=0.95,
+            vendor_name=str(r.get("vendor_name", "")),
+            price=str(r.get("price", "")),
+            work_mode=str(r.get("work_mode", "")),
+            experience_min=int(r.get("experience_min") or 0),
+            owner_user_id=str(r.get("owner_user_id", "")),
+            image_url=str(r.get("image_url", "")),
+        )
+        for r in rows[:5]
+    ]
 
 
 async def run_chat_stream(
@@ -371,7 +453,7 @@ async def run_chat_stream(
 
     # 3) Strict Auth Gate for Protected Intents (only when REQUIRE_AUTH=true)
     if settings.require_auth and decision.auth_required and not user_id:
-        yield _sse("meta", _meta(active_intent, actions=[{"label": "Sign In to BONC", "route": "/login"}], chips=[]))
+        yield _sse("meta", _meta(active_intent, actions=[{"type": "auth", "label": "Sign In to BONC", "route": "/login"}], chips=[]))
         yield _sse("token", {"text": "Yeh feature use karne ke liye please apne BONC account me Sign In karein."})
         yield _sse("done", {"latency_ms": round((time.perf_counter() - started) * 1000, 1), "model_tier": "auth_gate"})
         return
@@ -415,7 +497,7 @@ async def run_chat_stream(
             "summary": f"Create B2B Request for Quote for: {decision.topic}",
             "payload": {"requirement": message, "topic": decision.topic, "quantity": "Standard"},
         }
-        actions.append({"label": "Open Quick Quote", "route": "/quick-quote"})
+        actions.append({"type": "deeplink", "label": "Open Quick Quote", "route": "/quick-quote"})
         context_text = f"HITL Confirmation Card attached for RFQ on '{decision.topic}'. Ask user to review and click Confirm before submission."
 
     elif active_intent == "action_profile":
@@ -427,7 +509,7 @@ async def run_chat_stream(
             "summary": "Review Before/After profile bio update before saving",
             "payload": {"bio_note": message},
         }
-        actions.append({"label": "Edit Profile", "route": "/profile/edit"})
+        actions.append({"type": "deeplink", "label": "Edit Profile", "route": "/profile/edit"})
         context_text = "HITL Confirmation Card attached for Business Profile update. Inform user to review the preview and click Confirm."
 
     elif active_intent == "action_publish_post":
@@ -450,7 +532,7 @@ async def run_chat_stream(
             "summary": f"Create product listing: {decision.topic} (Requires Business Profile)",
             "payload": {"name": decision.topic.title(), "description": message, "price": "Price on Request"},
         }
-        actions.append({"label": "Upload Product Images", "route": "/products/new"})
+        actions.append({"type": "deeplink", "label": "Upload Product Images", "route": "/products/new"})
         context_text = f"HITL Confirmation Card attached for product listing '{decision.topic}'. Ask user to verify price/category and click Confirm."
 
     elif active_intent == "action_create_group":
@@ -474,7 +556,7 @@ async def run_chat_stream(
             "summary": f"Raise BONC Support Ticket (priority: {priority})",
             "payload": {"issue_category": "Account/Support", "description": message, "priority": priority},
         }
-        actions.append({"label": "Support Center", "route": "/support"})
+        actions.append({"type": "deeplink", "label": "Support Center", "route": "/support"})
         context_text = f"HITL Confirmation Card attached for Support Ticket (priority: {priority}). Guide user to click Confirm to submit."
 
     elif active_intent == "count":
@@ -498,7 +580,56 @@ async def run_chat_stream(
         )
     )
 
-    if active_intent in {
+    if active_intent == "greeting":
+        prompt_key = "greeting"
+    elif active_intent == "conversation_done":
+        prompt_key = "conversation_done"
+    elif active_intent == "followup_qa":
+        prompt_key = "followup_qa"
+        saved_docs = _docs_from_state(state.last_result_docs)
+        if saved_docs:
+            # If user asked about a specific item (by ordinal or title words), narrow cards & context to ONLY that item
+            lower_msg = message.lower()
+            target_docs: list[RetrievedDoc] = []
+            if any(k in lower_msg for k in ("1st", "first one")) and len(saved_docs) >= 1:
+                target_docs = [saved_docs[0]]
+            elif any(k in lower_msg for k in ("2nd", "second one")) and len(saved_docs) >= 2:
+                target_docs = [saved_docs[1]]
+            elif any(k in lower_msg for k in ("3rd", "third one")) and len(saved_docs) >= 3:
+                target_docs = [saved_docs[2]]
+            else:
+                msg_tokens = {w for w in re.findall(r"[a-z0-9]+", lower_msg) if len(w) >= 2}
+                scored: list[tuple[float, RetrievedDoc]] = []
+                for sd in saved_docs:
+                    title_tokens = {w for w in re.findall(r"[a-z0-9]+", sd.title.lower()) if len(w) >= 2}
+                    overlap = sum(
+                        1 for tw in title_tokens
+                        if tw in msg_tokens or (len(tw) >= 4 and any(len(mw) >= 4 and SequenceMatcher(None, mw, tw).ratio() >= 0.78 for mw in msg_tokens))
+                    )
+                    if overlap >= 3 or (title_tokens and overlap == len(title_tokens)):
+                        coverage = overlap / max(len(title_tokens), 1)
+                        scored.append((overlap + coverage, sd))
+                if scored:
+                    scored.sort(key=lambda x: x[0], reverse=True)
+                    best_overlap = scored[0][0]
+                    target_docs = [sd for ov, sd in scored if ov == best_overlap][:1]
+
+            docs = target_docs or saved_docs
+            cards = _build_cards(docs, [])
+            context_text = (
+                f"Previous Topic: {state.topic or 'BONC search'}\n"
+                f"Focused BONC Item(s) (answer ONLY about these):\n"
+                + _format_docs_for_prompt(docs, [])
+            )
+        else:
+            combined_q = f"{state.topic} {message}".strip()
+            docs = await rag.hybrid_search(combined_q, top_k=5, doc_type=state.doc_type)
+            cards = _build_cards(docs, [])
+            context_text = (
+                f"Previous Topic: {state.topic}\n"
+                + _format_docs_for_prompt(docs, [])
+            )
+    elif active_intent in {
         "action_rfq", "action_profile", "action_publish_post",
         "action_create_product", "action_create_group", "action_support_ticket", "count",
     }:
@@ -513,7 +644,7 @@ async def run_chat_stream(
         prompt_key = "content_create"
         safe_input = message.replace("<user_text>", "").replace("</user_text>", "")
         context_text = f"<user_text>\n{safe_input}\n</user_text>"
-        actions.append({"label": "Create Post", "route": "/posts/new"})
+        actions.append({"type": "deeplink", "label": "Create Post", "route": "/posts/new"})
 
     elif active_intent == "resume_help":
         direct_reply = "Please upload your resume (**PDF/DOCX, max 5 MB, unlocked**) using the **Resume** button below, and I'll share a concise ATS review with improvements."
@@ -537,13 +668,13 @@ async def run_chat_stream(
                 context_text = f"Profile Completion: {pct}% | Missing Fields: {missing} | Existing: {ctx}"
             else:
                 context_text = "Profile data temporarily unavailable."
-        actions.append({"label": "Edit Profile", "route": "/profile/edit"})
+        actions.append({"type": "deeplink", "label": "Edit Profile", "route": "/profile/edit"})
 
     elif active_intent == "profile_bio":
         prompt_key = "content_create"
         ctx = await sql.fetch_user_context(user_id) if user_id else None
         context_text = f"User Profile Facts (never invent credentials): {json.dumps(ctx or {})}"
-        actions.append({"label": "Edit Profile", "route": "/profile/edit"})
+        actions.append({"type": "deeplink", "label": "Edit Profile", "route": "/profile/edit"})
 
     elif active_intent == "icp_customers":
         ctx = await sql.fetch_user_context(user_id) if user_id else None
@@ -561,7 +692,7 @@ async def run_chat_stream(
             direct_reply = "Live BONC.me inbox abhi available nahi hai (.NET `/api/bonc-me/threads` check karein)."
         else:
             context_text = f"Unread BONC.me Threads: {json.dumps(data)}"
-            actions.append({"label": "Open BONC.me", "route": "/bonc-me"})
+            actions.append({"type": "deeplink", "label": "Open BONC.me", "route": "/bonc-me"})
 
     elif active_intent == "boncme_summary":
         since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
@@ -594,28 +725,28 @@ async def run_chat_stream(
     elif active_intent == "credits_balance":
         credits_info = await fetch_user_credits(token=token)
         context_text = f"Live User Credit Balance (exact numbers only): {json.dumps(credits_info)}"
-        actions.extend([{"label": "Add Credits", "route": "/credits"}, {"label": "Open Campaigns", "route": "/campaigns"}])
+        actions.extend([{"type": "deeplink", "label": "Add Credits", "route": "/credits"}, {"type": "deeplink", "label": "Open Campaigns", "route": "/campaigns"}])
 
     elif active_intent == "campaigns_available":
         camps = await fetch_available_campaigns(token=token)
         context_text = f"Available Campaigns: {json.dumps(camps or {'note': 'No active campaign packages returned from .NET API.'})}"
-        actions.append({"label": "Open Campaigns", "route": "/campaigns"})
+        actions.append({"type": "deeplink", "label": "Open Campaigns", "route": "/campaigns"})
 
     elif active_intent == "campaign_report":
         prompt_key = "analytics_explain"
         rep = await fetch_campaign_report("latest", token=token)
         context_text = f"Verified Campaign Report Metrics: {json.dumps(rep or {'note': 'No campaign report returned from .NET API.'})}"
-        actions.append({"label": "Open Campaigns", "route": "/campaigns"})
+        actions.append({"type": "deeplink", "label": "Open Campaigns", "route": "/campaigns"})
 
     elif active_intent == "notifications":
         notifs = await fetch_notifications(token=token)
         context_text = f"Unread Notifications: {json.dumps(notifs or {'note': 'No notifications returned from .NET API.'})}"
-        actions.append({"label": "View All Notifications", "route": "/notifications"})
+        actions.append({"type": "deeplink", "label": "View All Notifications", "route": "/notifications"})
 
     elif active_intent == "pending_connections":
-        reqs = await fetch_pending_connections(token=token)
+        reqs = await fetch_pending_connections(token=token, user_id=user_id)
         context_text = f"Pending Connection Requests: {json.dumps(reqs or {'note': 'No pending connection requests returned from .NET API.'})}"
-        actions.append({"label": "Manage Connections", "route": "/connections"})
+        actions.append({"type": "deeplink", "label": "Manage Connections", "route": "/connections"})
 
     elif active_intent == "recent_activity":
         act = await fetch_recent_activity(token=token)
@@ -678,6 +809,7 @@ async def run_chat_stream(
 
             cards = _build_cards(docs, [], biz_compare)
             context_text = _format_docs_for_prompt(docs, [], biz_compare)
+            state.last_compare_items = [i for i in items if i]
 
     elif active_intent == "recommend":
         user_ctx = await sql.fetch_user_context(user_id) if user_id else None
@@ -686,7 +818,7 @@ async def run_chat_stream(
                 "Aapke liye accurate recommendations dene ke liye mujhe aapki **skills / interests** aur "
                 "**preferred city** batayein (ya apna BONC account sign in karein)."
             )
-            actions.append({"label": "Sign In / Edit Profile", "route": "/profile/edit"})
+            actions.append({"type": "deeplink", "label": "Sign In / Edit Profile", "route": "/profile/edit"})
         else:
             query_parts = [decision.topic]
             city_filter = decision.city
@@ -765,6 +897,18 @@ async def run_chat_stream(
             docs = await rag_task
 
         cards = _build_cards(docs, live_items)
+        if not cards:
+            # Smart zero-result relaxation across all categories (not just jobs)
+            relaxed_docs = await rag.hybrid_search(
+                f"{state.topic} {decision.topic}".strip() if state.topic and state.topic != decision.topic else decision.topic,
+                top_k=3,
+                doc_type=decision.doc_type,
+                verified_only=False,
+            )
+            if relaxed_docs:
+                docs = relaxed_docs
+                cards = _build_cards(docs, [])
+                context_text = "0 exact matches for those exact terms/filters. Closest related options on BONC:\n"
         context_text += _format_docs_for_prompt(docs, live_items)
         if not cards:
             location_note = f" in **{decision.city.title()}**" if decision.city else ""
@@ -777,17 +921,13 @@ async def run_chat_stream(
             }
             kind = label_map.get(decision.doc_type or "", "listings")
             direct_reply = (
-                f"No active {kind} matching **{decision.topic}** were found{location_note} on BONC Network right now. "
-                "Try broadening your keywords or removing the city filter."
+                f"No exact {kind} matching **{decision.topic}** were found{location_note} on BONC Network right now. "
+                "Would you like to try broader keywords, search another category, or submit a Quick Quote?"
             )
-        if docs and docs[0].doc_type in {"vendor", "product"}:
-            actions.append(
-                build_boncme_deeplink(
-                    vendor_id=docs[0].id,
-                    vendor_name=docs[0].title,
-                    draft_intro=f"Hi {docs[0].title}, I found your profile on BONC Network and would like to discuss {decision.topic}.",
-                )
-            )
+            actions.append({"type": "deeplink", "label": "Open Quick Quote", "route": "/quick-quote"})
+        elif docs and docs[0].doc_type in {"vendor", "product"}:
+            # Note: Direct BONC.me chat requires an accepted Connection first; keep build_boncme_deeplink as backup until .NET connection check is wired.
+            actions.append({"type": "deeplink", "label": "Open Quick Quote", "route": "/quick-quote"})
 
     # Save structured SessionState for multi-turn follow-ups (Feature #14)
     if decision.doc_type and state.doc_type and decision.doc_type != state.doc_type:
@@ -804,6 +944,8 @@ async def run_chat_stream(
     state.topic = decision.topic or state.topic
     state.last_result_ids = [c["id"] for c in cards if c.get("id")]
     state.last_result_titles = [c["title"] for c in cards if c.get("title")]
+    if cards and (active_intent != "followup_qa" or not state.last_result_docs):
+        state.last_result_docs = _serialize_docs_for_state(docs, cards)
     await save_session_state(state)
 
     yield _sse("meta", _meta(active_intent, doc_type=decision.doc_type, cards=cards, actions=actions, confirmation=confirmation))
@@ -816,20 +958,20 @@ async def run_chat_stream(
     # Stream LLM Response (with error event + graceful card fallback)
     prompts = load_prompts()
     base_prompt = prompts.get(prompt_key, prompts["rag_answer"])
-    system_prompt = (
-        base_prompt
-        if active_intent == "general"
-        else f"{base_prompt}\n\nBONC Context:\n{context_text or 'No matching records found.'}"
+    cards_grounding = f"Exact count of cards shown below = {len(cards)}. Never claim a different count." if cards else ""
+    depth_hint = (
+        "Response Mode: BRIEF — Reply in 2-3 crisp sentences max. Do NOT list or repeat card Category/City/Price/Verified fields because cards are already rendered below."
+        if decision.response_depth == "brief"
+        else "Response Mode: DETAILED — Provide full structured details as requested."
     )
+    if active_intent == "general":
+        max_tok = 120
+        system_prompt = base_prompt
+    else:
+        max_tok = 150 if decision.response_depth == "brief" else 480
+        system_prompt = f"{base_prompt}\n\n{depth_hint}\n{cards_grounding}\nBONC Context:\n{context_text or 'No matching records found.'}"
     history = await cache.get_history(session_id)
     messages = [*history[-6:], {"role": "user", "content": message}]
-    max_tok_by_intent = {
-        "general": 120,
-        "search": 180,
-        "recommend": 180,
-        "help_faq": 200,
-    }
-    intent_max_tokens = max_tok_by_intent.get(active_intent)
 
     collected: list[str] = []
     try:
@@ -837,7 +979,7 @@ async def run_chat_stream(
             system_prompt=system_prompt,
             messages=messages,
             tier=decision.tier,
-            max_tokens=intent_max_tokens,
+            max_tokens=max_tok,
             image_b64=attached_image_b64,
             image_mime=attached_image_mime,
         ):
@@ -853,10 +995,10 @@ async def run_chat_stream(
             },
         )
         fallback = (
-            f"BONC search se {len(cards)} matching results mile hain (cards neeche dekhein). "
-            "LLM inference server abhi offline hai."
+            f"Found {len(cards)} matching BONC results (see cards below). "
+            "The live AI response server is currently busy or offline."
             if cards
-            else "LLM inference server abhi reachable nahi hai. Kripya Ollama / vLLM server check karein."
+            else "The AI inference server is currently unreachable. Please try again in a moment."
         )
         collected.append(fallback)
         yield _sse("token", {"text": fallback})
