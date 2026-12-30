@@ -15,6 +15,29 @@ _ORDINAL_FIRST_TWO_RE = re.compile(r"\b(first two|top two|top 2|both of them)\b"
 _ORDINAL_SECOND_RE = re.compile(r"\b(second one|2nd one)\b", re.IGNORECASE)
 _ORDINAL_FIRST_RE = re.compile(r"\b(first one|1st one)\b", re.IGNORECASE)
 _CITY_INSTEAD_RE = re.compile(r"\bin\s+([a-z][a-z\s]{1,20}?)\s+instead\b", re.IGNORECASE)
+_ATTR_FOLLOWUP_RE = re.compile(
+    r"\b(which\s+one|which\s+of\s+these|among\s+these|out\s+of\s+these|inme\s+se|inmein\s+se|"
+    r"tell\s+me\s+more|more\s+about|summarize|summary|key\s+takeaways|main\s+points|"
+    r"kaunsa|kaunsi|kaun\s+sa|kaun\s+si|iska|iske|inke|in\s+this|in\s+that|"
+    r"kya\s+cheez(?:e|en)?\s+better|kya\s+fayda|kya\s+benefits?|kaisa\s+hai|ye\s+wala|"
+    r"first\s+one|1st\s+one|second\s+one|2nd\s+one|third\s+one|3rd\s+one|"
+    r"cheaper|cheapest|sasta|most\s+affordable|highest\s+salary|fresher|freshers|"
+    r"verified|credit\s+terms|delivery\s+terms|price\s+difference|better\s+for)\b",
+    re.IGNORECASE,
+)
+_CONTINUATION_STOP_RE = re.compile(
+    r"^\s*(?:no|nope|enough|that'?s\s+all|that\s+is\s+all|bas|itna\s+enough|thanks?|thank\s+you|ok\s+thanks?)(?:\s*,?\s*(?:thanks?|thank\s+you))?\s*[!.]*\s*$",
+    re.IGNORECASE,
+)
+_GREETING_RE = re.compile(
+    r"^\s*(?:hi+|hello+|hey+|hlo|namaste|good\s+(?:morning|afternoon|evening)|how\s+are\s+you)\s*[!.]*\s*$",
+    re.IGNORECASE,
+)
+_DETAIL_REQUEST_RE = re.compile(
+    r"\b(more\s+info|more\s+details?|tell\s+me\s+more|in\s+detail|detail\s+mein|"
+    r"explain|elaborate|summarize|summary|full\s+details?|aur\s+batao|expand)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -34,6 +57,8 @@ class SessionState:
     )
     last_result_ids: list[str] = field(default_factory=list)
     last_result_titles: list[str] = field(default_factory=list)
+    last_result_docs: list[dict[str, Any]] = field(default_factory=list)
+    last_compare_items: list[str] = field(default_factory=list)
     pending_draft: dict[str, Any] | None = None
     attached_media: dict[str, Any] | None = None
     language: str = "en"
@@ -53,6 +78,8 @@ class SessionState:
             filters=dict(data.get("filters") or {"city": None, "work_mode": None, "experience_years": None, "sort_by": "relevance"}),
             last_result_ids=list(data.get("last_result_ids") or []),
             last_result_titles=list(data.get("last_result_titles") or []),
+            last_result_docs=list(data.get("last_result_docs") or []),
+            last_compare_items=list(data.get("last_compare_items") or []),
             pending_draft=data.get("pending_draft"),
             attached_media=data.get("attached_media"),
             language=str(data.get("language", "en")),
@@ -102,4 +129,12 @@ def is_follow_up_modifier(message: str) -> dict[str, Any]:
         mods["ordinal"] = "second"
     elif _ORDINAL_FIRST_RE.search(message):
         mods["ordinal"] = "first"
+    if _ATTR_FOLLOWUP_RE.search(message):
+        mods["attribute_followup"] = True
+    if _CONTINUATION_STOP_RE.match(message):
+        mods["done_chatting"] = True
+    if _GREETING_RE.match(message):
+        mods["greeting"] = True
+    if _DETAIL_REQUEST_RE.search(message):
+        mods["detailed"] = True
     return mods

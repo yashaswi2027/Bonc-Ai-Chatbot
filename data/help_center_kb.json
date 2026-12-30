@@ -58,5 +58,65 @@
     "is_verified": true,
     "route": "/support",
     "content": "For login, locked account, or security issues (password, email, phone, KYC, bank details), use Settings -> Security or the verified Support / Contact page (/support). You can also ask BONC Assistant to raise a support ticket by describing your issue category and priority."
+  },
+  {
+    "id": "help-list-product",
+    "doc_type": "help",
+    "title": "How to Add or List a Product or Service on BONC",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/products/new",
+    "content": "To list a product or service on BONC Network: 1. Ensure your Business Profile is created. 2. Go to Products & Services -> Add Product (/products/new). 3. Enter Product Name, Category/Subcategory, Price range or Customized Price, MOQ, Delivery/Processing time, Description, and upload product images. 4. Submit/Publish to make it searchable on BONC."
+  },
+  {
+    "id": "help-jobs-portal",
+    "doc_type": "help",
+    "title": "How to Post a Job or Apply for Jobs on BONC Careers",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/careers",
+    "content": "On BONC Careers (/careers): Job Seekers can browse jobs by role, city, work mode (Remote/Hybrid/Onsite), and experience, and apply directly from the job page. Employers with a business profile can post openings by filling job title, skills, salary range, work mode, and location."
+  },
+  {
+    "id": "help-communities",
+    "doc_type": "help",
+    "title": "How to Create or Join a Community Group on BONC",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/community",
+    "content": "To join a community on BONC: Open Communities, pick a group relevant to your industry or interests, and click Request Join. To create a new community, choose Create Group/Community and enter the Group Name, Group Type, Description, Purpose, and visibility."
+  },
+  {
+    "id": "help-rfq-inquiry",
+    "doc_type": "help",
+    "title": "How to Send a Quick Quote (RFQ) or Product Inquiry",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/quick-quote",
+    "content": "To request quotes from suppliers on BONC: Open Quick Quote (/quick-quote) or click Send Inquiry on a product/business page, enter your requirement, quantity, and delivery details, and submit to notify matching verified suppliers."
+  },
+  {
+    "id": "help-boncme-connections",
+    "doc_type": "help",
+    "title": "How BONC.me Chat and Connections Work",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/connections",
+    "content": "BONC.me (/bonc-me) is BONC's human-to-human B2B messaging system. Before messaging a user or business owner on BONC.me, you must first send and have an accepted Connection request (/connections) from their profile or business page. Once connected, you can chat directly in BONC.me."
+  },
+  {
+    "id": "help-quick-query",
+    "doc_type": "help",
+    "title": "How to Post a Quick Query on BONC",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/",
+    "content": "To ask the BONC B2B community a quick question: Go to the Homepage and use Quick Query / Create Post to share your requirement or question with relevant businesses and professionals."
   }
 ]

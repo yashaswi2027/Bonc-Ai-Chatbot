@@ -4,10 +4,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from typing import Any
 
 from app.config import get_settings
@@ -97,6 +99,13 @@ def _merge_docs(primary: list[RetrievedDoc], secondary: list[RetrievedDoc], limi
     return merged
 
 
+def _clean_price(price: str | None) -> str:
+    val = (price or "").strip()
+    if val.lower() in {"", "yes", "no", "true", "false", "n/a", "na", "null", "none", "0", "0.0", "0.00", "inr 0", "inr 0.00"}:
+        return ""
+    return val
+
+
 def _format_docs_for_prompt(
     docs: list[RetrievedDoc],
     live_items: list[dict[str, Any]],
@@ -105,7 +114,8 @@ def _format_docs_for_prompt(
     lines: list[str] = []
     for d in docs[:5]:
         verified_label = "Yes" if d.is_verified else "No"
-        price_part = f" | Price/Salary: {d.price}" if d.price else ""
+        cleaned_price = _clean_price(d.price)
+        price_part = f" | Price/Salary: {cleaned_price}" if cleaned_price else ""
         vendor_part = f" | By: {d.vendor_name}" if d.vendor_name else ""
         mode_part = f" | Mode: {d.work_mode}" if d.work_mode else ""
         lines.append(
@@ -153,7 +163,7 @@ def _build_cards(
     seen_titles: set[str] = set()
     for d in docs[:5]:
         seen_titles.add(d.title.lower())
-        parts = [p for p in (d.vendor_name or d.category, d.city, d.price, d.work_mode) if p]
+        parts = [p for p in (d.vendor_name or d.category, d.city, _clean_price(d.price), d.work_mode) if p]
         cards.append(
             {
                 "type": d.doc_type,
@@ -202,15 +212,69 @@ def _build_cards(
 
 
 def _suggested_chips(intent: str, doc_type: str | None) -> list[str]:
+    if intent == "greeting":
+        return ["Search products", "Search jobs", "Latest AI articles", "Find businesses"]
     if intent == "search" and doc_type == "job":
-        return ["Only remote", "2 years exp", "Compare first two"]
+        return ["More info on 1st", "Only remote", "Compare first two", "Enough, thanks"]
     if intent == "search" and doc_type in {"product", "vendor"}:
-        return ["Compare first two", "Verified only", "Create RFQ"]
+        return ["More info on 1st", "Compare first two", "Show more options", "Enough, thanks"]
     if intent == "search" and doc_type == "article":
-        return ["Latest AI articles", "Create post from this"]
+        return ["Summarize 1st one", "Latest AI articles", "Enough, thanks"]
+    if intent == "search" and doc_type == "community":
+        return ["More info on 1st", "Show more options", "Enough, thanks"]
+    if intent in {"followup_qa", "compare_entity", "compare_concept", "recommend", "help_faq"}:
+        return ["Show more options", "Enough, thanks"]
     if intent == "content_create":
         return ["Make it shorter", "Publish this post"]
     return []
+
+
+def _serialize_docs_for_state(docs: list[RetrievedDoc], cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_id = {d.id: d for d in docs if d.id}
+    saved: list[dict[str, Any]] = []
+    for c in cards[:5]:
+        d = by_id.get(c.get("id", ""))
+        saved.append({
+            "id": str(c.get("id", "")),
+            "doc_type": str(c.get("type", "product")),
+            "title": str(c.get("title", "")),
+            "vendor_name": d.vendor_name if d else "",
+            "category": d.category if d else "",
+            "city": d.city if d else "",
+            "price": d.price if d else "",
+            "work_mode": d.work_mode if d else "",
+            "experience_min": d.experience_min if d else 0,
+            "is_verified": bool(c.get("verified", False)),
+            "content": (d.content[:400] if d else str(c.get("subtitle", ""))),
+            "route": str(c.get("route", "")),
+            "owner_user_id": d.owner_user_id if d else "",
+            "image_url": c.get("image_url") or "",
+        })
+    return saved
+
+
+def _docs_from_state(rows: list[dict[str, Any]]) -> list[RetrievedDoc]:
+    return [
+        RetrievedDoc(
+            id=str(r.get("id", "")),
+            doc_type=str(r.get("doc_type", "product")),
+            title=str(r.get("title", "BONC Item")),
+            content=str(r.get("content", "")),
+            category=str(r.get("category", "")),
+            city=str(r.get("city", "")),
+            is_verified=bool(r.get("is_verified", False)),
+            rating=0.0,
+            route=str(r.get("route", "")),
+            score=0.95,
+            vendor_name=str(r.get("vendor_name", "")),
+            price=str(r.get("price", "")),
+            work_mode=str(r.get("work_mode", "")),
+            experience_min=int(r.get("experience_min") or 0),
+            owner_user_id=str(r.get("owner_user_id", "")),
+            image_url=str(r.get("image_url", "")),
+        )
+        for r in rows[:5]
+    ]
 
 
 async def run_chat_stream(
@@ -393,7 +457,56 @@ async def run_chat_stream(
         or any(k in message.lower() for k in ("file", "document", "doc", "pdf", "image", "photo", "picture", "screenshot", "uploaded", "attachment", "this"))
     )
 
-    if active_intent in {
+    if active_intent == "greeting":
+        prompt_key = "greeting"
+    elif active_intent == "conversation_done":
+        prompt_key = "conversation_done"
+    elif active_intent == "followup_qa":
+        prompt_key = "followup_qa"
+        saved_docs = _docs_from_state(state.last_result_docs)
+        if saved_docs:
+            # If user asked about a specific item (by ordinal or title words), narrow cards & context to ONLY that item
+            lower_msg = message.lower()
+            target_docs: list[RetrievedDoc] = []
+            if any(k in lower_msg for k in ("1st", "first one")) and len(saved_docs) >= 1:
+                target_docs = [saved_docs[0]]
+            elif any(k in lower_msg for k in ("2nd", "second one")) and len(saved_docs) >= 2:
+                target_docs = [saved_docs[1]]
+            elif any(k in lower_msg for k in ("3rd", "third one")) and len(saved_docs) >= 3:
+                target_docs = [saved_docs[2]]
+            else:
+                msg_tokens = {w for w in re.findall(r"[a-z0-9]+", lower_msg) if len(w) >= 2}
+                scored: list[tuple[float, RetrievedDoc]] = []
+                for sd in saved_docs:
+                    title_tokens = {w for w in re.findall(r"[a-z0-9]+", sd.title.lower()) if len(w) >= 2}
+                    overlap = sum(
+                        1 for tw in title_tokens
+                        if tw in msg_tokens or (len(tw) >= 4 and any(len(mw) >= 4 and SequenceMatcher(None, mw, tw).ratio() >= 0.78 for mw in msg_tokens))
+                    )
+                    if overlap >= 3 or (title_tokens and overlap == len(title_tokens)):
+                        coverage = overlap / max(len(title_tokens), 1)
+                        scored.append((overlap + coverage, sd))
+                if scored:
+                    scored.sort(key=lambda x: x[0], reverse=True)
+                    best_overlap = scored[0][0]
+                    target_docs = [sd for ov, sd in scored if ov == best_overlap][:1]
+
+            docs = target_docs or saved_docs
+            cards = _build_cards(docs, [])
+            context_text = (
+                f"Previous Topic: {state.topic or 'BONC search'}\n"
+                f"Focused BONC Item(s) (answer ONLY about these):\n"
+                + _format_docs_for_prompt(docs, [])
+            )
+        else:
+            combined_q = f"{state.topic} {message}".strip()
+            docs = await rag.hybrid_search(combined_q, top_k=5, doc_type=state.doc_type)
+            cards = _build_cards(docs, [])
+            context_text = (
+                f"Previous Topic: {state.topic}\n"
+                + _format_docs_for_prompt(docs, [])
+            )
+    elif active_intent in {
         "action_rfq", "action_profile", "action_publish_post",
         "action_create_product", "action_create_group", "action_support_ticket", "count",
     }:
@@ -576,6 +689,7 @@ async def run_chat_stream(
 
             cards = _build_cards(docs, [], biz_compare)
             context_text = _format_docs_for_prompt(docs, [], biz_compare)
+            state.last_compare_items = [i for i in items if i]
 
     elif active_intent == "recommend":
         user_ctx = await sql.fetch_user_context(user_id) if user_id else None
@@ -663,6 +777,18 @@ async def run_chat_stream(
             docs = await rag_task
 
         cards = _build_cards(docs, live_items)
+        if not cards:
+            # Smart zero-result relaxation across all categories (not just jobs)
+            relaxed_docs = await rag.hybrid_search(
+                f"{state.topic} {decision.topic}".strip() if state.topic and state.topic != decision.topic else decision.topic,
+                top_k=3,
+                doc_type=decision.doc_type,
+                verified_only=False,
+            )
+            if relaxed_docs:
+                docs = relaxed_docs
+                cards = _build_cards(docs, [])
+                context_text = "0 exact matches for those exact terms/filters. Closest related options on BONC:\n"
         context_text += _format_docs_for_prompt(docs, live_items)
         if not cards:
             location_note = f" in **{decision.city.title()}**" if decision.city else ""
@@ -675,17 +801,13 @@ async def run_chat_stream(
             }
             kind = label_map.get(decision.doc_type or "", "listings")
             direct_reply = (
-                f"No active {kind} matching **{decision.topic}** were found{location_note} on BONC Network right now. "
-                "Try broadening your keywords or removing the city filter."
+                f"No exact {kind} matching **{decision.topic}** were found{location_note} on BONC Network right now. "
+                "Would you like to try broader keywords, search another category, or submit a Quick Quote?"
             )
-        if docs and docs[0].doc_type in {"vendor", "product"}:
-            actions.append(
-                build_boncme_deeplink(
-                    vendor_id=docs[0].owner_user_id or docs[0].id,
-                    vendor_name=docs[0].title,
-                    draft_intro=f"Hi {docs[0].title}, I found your profile on BONC Network and would like to discuss {decision.topic}.",
-                )
-            )
+            actions.append({"type": "deeplink", "label": "Open Quick Quote", "route": "/quick-quote"})
+        elif docs and docs[0].doc_type in {"vendor", "product"}:
+            # Note: Direct BONC.me chat requires an accepted Connection first; keep build_boncme_deeplink as backup until .NET connection check is wired.
+            actions.append({"type": "deeplink", "label": "Open Quick Quote", "route": "/quick-quote"})
 
     # Save structured SessionState for multi-turn follow-ups (Feature #14)
     if decision.doc_type and state.doc_type and decision.doc_type != state.doc_type:
@@ -702,6 +824,8 @@ async def run_chat_stream(
     state.topic = decision.topic or state.topic
     state.last_result_ids = [c["id"] for c in cards if c.get("id")]
     state.last_result_titles = [c["title"] for c in cards if c.get("title")]
+    if cards and (active_intent != "followup_qa" or not state.last_result_docs):
+        state.last_result_docs = _serialize_docs_for_state(docs, cards)
     await save_session_state(state)
 
     yield _sse("meta", _meta(active_intent, doc_type=decision.doc_type, cards=cards, actions=actions, confirmation=confirmation))
@@ -714,7 +838,18 @@ async def run_chat_stream(
     # Stream LLM Response (with error event + graceful card fallback)
     prompts = load_prompts()
     base_prompt = prompts.get(prompt_key, prompts["rag_answer"])
-    system_prompt = f"{base_prompt}\n\nBONC Context:\n{context_text or 'No matching records found.'}"
+    cards_grounding = f"Exact count of cards shown below = {len(cards)}. Never claim a different count." if cards else ""
+    depth_hint = (
+        "Response Mode: BRIEF — Reply in 2-3 concise sentences max. Do NOT list or repeat card Category/City/Price/Verified fields because cards are already rendered below."
+        if decision.response_depth == "brief"
+        else "Response Mode: DETAILED — Provide full structured details as requested."
+    )
+    if active_intent in {"greeting", "conversation_done"}:
+        max_tok = 70
+        system_prompt = base_prompt
+    else:
+        max_tok = 150 if decision.response_depth == "brief" else 480
+        system_prompt = f"{base_prompt}\n\n{depth_hint}\n{cards_grounding}\nBONC Context:\n{context_text or 'No matching records found.'}"
     history = await cache.get_history(session_id)
     messages = [*history[-6:], {"role": "user", "content": message}]
 
@@ -724,6 +859,7 @@ async def run_chat_stream(
             system_prompt=system_prompt,
             messages=messages,
             tier=decision.tier,
+            max_tokens=max_tok,
             image_b64=attached_image_b64,
             image_mime=attached_image_mime,
         ):
@@ -739,10 +875,10 @@ async def run_chat_stream(
             },
         )
         fallback = (
-            f"BONC search se {len(cards)} matching results mile hain (cards neeche dekhein). "
-            "LLM inference server abhi offline hai."
+            f"Found {len(cards)} matching BONC results (see cards below). "
+            "The live AI response server is currently busy or offline."
             if cards
-            else "LLM inference server abhi reachable nahi hai. Kripya Ollama / vLLM server check karein."
+            else "The AI inference server is currently unreachable. Please try again in a moment."
         )
         collected.append(fallback)
         yield _sse("token", {"text": fallback})
