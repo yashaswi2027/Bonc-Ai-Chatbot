@@ -338,12 +338,28 @@ async def run_chat_stream(
     if token is None and not decision.personalized and not decision.auth_required and active_intent in {"search", "compare_concept", "help_faq"}:
         cached = await cache.get_json(cache_key)
         if isinstance(cached, dict) and cached.get("reply"):
+            cached_cards = cached.get("cards", [])
+            cached_intent = cached.get("intent", active_intent)
+            cached_doc_type = cached.get("doc_type")
+            # Persist SessionState & chat history even on cache hits so follow-ups ("More info on 1st") and /history work!
+            state.active_intent = cached_intent
+            state.doc_type = cached_doc_type or state.doc_type
+            state.topic = cached.get("topic") or decision.topic or state.topic
+            state.last_result_ids = [c["id"] for c in cached_cards if c.get("id")]
+            state.last_result_titles = [c["title"] for c in cached_cards if c.get("title")]
+            if cached.get("last_result_docs"):
+                state.last_result_docs = list(cached["last_result_docs"])
+            elif cached_cards:
+                state.last_result_docs = _serialize_docs_for_state([], cached_cards)
+            await save_session_state(state)
+            await cache.append_history(session_id, message, cached["reply"])
+
             yield _sse(
                 "meta",
                 _meta(
-                    cached.get("intent", "cached"),
-                    doc_type=cached.get("doc_type"),
-                    cards=cached.get("cards", []),
+                    cached_intent,
+                    doc_type=cached_doc_type,
+                    cards=cached_cards,
                     actions=cached.get("actions", []),
                     cached=True,
                 ),
@@ -506,6 +522,23 @@ async def run_chat_stream(
                 f"Previous Topic: {state.topic}\n"
                 + _format_docs_for_prompt(docs, [])
             )
+    elif active_intent == "user_lookup":
+        if user_id and token:
+            matches = await search_connections(decision.topic, token=token)
+            context_text = (
+                f"BONC Connections matching '{decision.topic}': {json.dumps(matches[:5])}"
+                if matches
+                else f"No matching BONC Connections found for user '{decision.topic}'. Tell the user no matching user was found in their Connections and suggest checking /connections."
+            )
+            actions.append({"type": "deeplink", "label": "Search Connections", "route": "/connections"})
+        else:
+            context_text = (
+                f"The user is searching for a person/user named '{decision.topic}'. "
+                "Individual user profiles are private and not part of public AI search; "
+                "tell the user honestly that searching individual users requires signing in and using BONC Connections (/connections)."
+            )
+            actions.append({"type": "deeplink", "label": "Open Connections", "route": "/connections"})
+
     elif active_intent in {
         "action_rfq", "action_profile", "action_publish_post",
         "action_create_product", "action_create_group", "action_support_ticket", "count",
@@ -739,13 +772,14 @@ async def run_chat_stream(
 
     else:
         rag_task = rag.hybrid_search(
-            decision.topic,
+            decision.topic or (decision.doc_type or "bonc"),
             top_k=5,
             doc_type=decision.doc_type,
             city=decision.city,
             work_mode=decision.work_mode,
             experience_years=decision.experience_years,
             sort_by=decision.sort_by,
+            min_semantic_score=0.0 if not decision.topic else 0.28,
         )
         if decision.doc_type == "job":
             rag_docs, sql_rows = await asyncio.gather(
@@ -847,11 +881,16 @@ async def run_chat_stream(
     if active_intent in {"greeting", "conversation_done"}:
         max_tok = 70
         system_prompt = base_prompt
+        messages = [{"role": "user", "content": message}]
     else:
         max_tok = 150 if decision.response_depth == "brief" else 480
         system_prompt = f"{base_prompt}\n\n{depth_hint}\n{cards_grounding}\nBONC Context:\n{context_text or 'No matching records found.'}"
-    history = await cache.get_history(session_id)
-    messages = [*history[-6:], {"role": "user", "content": message}]
+        # Only pass multi-turn chat history on genuine follow-ups / content refinement so old topics (e.g. jobs) never leak into new queries!
+        if active_intent in {"followup_qa", "content_create", "media_qa"}:
+            history = await cache.get_history(session_id)
+            messages = [*history[-4:], {"role": "user", "content": message}]
+        else:
+            messages = [{"role": "user", "content": message}]
 
     collected: list[str] = []
     try:
@@ -892,9 +931,11 @@ async def run_chat_stream(
                 {
                     "intent": active_intent,
                     "doc_type": decision.doc_type,
+                    "topic": state.topic,
                     "reply": final_reply,
                     "cards": cards,
                     "actions": actions,
+                    "last_result_docs": state.last_result_docs,
                 },
                 ttl_sec=settings.cache_ttl_anon_faq_sec,
             )

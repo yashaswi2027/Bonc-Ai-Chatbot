@@ -110,6 +110,16 @@
     "content": "BONC.me (/bonc-me) is BONC's human-to-human B2B messaging system. Before messaging a user or business owner on BONC.me, you must first send and have an accepted Connection request (/connections) from their profile or business page. Once connected, you can chat directly in BONC.me."
   },
   {
+    "id": "help-about-bonc",
+    "doc_type": "help",
+    "title": "What is BONC Network?",
+    "category": "Help Center",
+    "city": "Pan India",
+    "is_verified": true,
+    "route": "/",
+    "content": "BONC Network is India's B2B networking and business marketplace platform (it is NOT a blockchain, crypto, or decentralized network). On BONC Network, businesses and professionals can list and discover B2B Products & Services, find Verified Suppliers, send Quick Quotes (RFQs), connect and chat via BONC.me (after adding a Connection), explore Careers & Jobs, join industry Communities, publish BONC Articles, and run promotional Campaigns."
+  },
+  {
     "id": "help-quick-query",
     "doc_type": "help",
     "title": "How to Post a Quick Query on BONC",

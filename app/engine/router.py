@@ -167,13 +167,15 @@ def _infer_response_depth(message: str, intent: str, mods: dict[str, Any]) -> Li
     return "brief"
 
 
-def _clean_topic(text: str, city: str | None = None) -> str:
+def _clean_topic(text: str, city: str | None = None, allow_empty: bool = False) -> str:
     cleaned_text = text.lower()
     if city:
         cleaned_text = re.sub(rf"\bin\s+{re.escape(city)}\b", " ", cleaned_text)
     words = re.findall(r"[a-z0-9]+", cleaned_text)
     filtered = [w for w in words if len(w) >= 2 and w not in _STOP_WORDS]
-    return " ".join(filtered[:6]) or text.strip()[:80]
+    if filtered:
+        return " ".join(filtered[:6])
+    return "" if allow_empty else text.strip()[:80]
 
 
 async def route_query(message: str, state: SessionState | None = None) -> RouteDecision:
@@ -255,7 +257,7 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
         "latest" if any(k in lower for k in ("latest", "recent", "newest")) else "relevance"
     )
     personalized = any(k in lower for k in ("for me", "my interests", "my profile", "based on my", "mere liye", "based on my experience"))
-    topic = _clean_topic(message, city=city)
+    topic = _clean_topic(message, city=city, allow_empty=(doc_type is not None))
 
     # Feature #15: Write / HITL actions
     if any(k in lower for k in ("rfq", "request quote", "quick quote", "send enquiry", "enquiry bhej")):
@@ -327,7 +329,8 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
         for k in (
             "how can i", "how to ", "guide me", "steps to", "process of creating",
             "verification process", "credit rules", "how do i", "kaise upload",
-            "kaise publish", "kaise banaye",
+            "kaise publish", "kaise banaye", "what is bonc", "about bonc",
+            "tell me about bonc", "bonc network kya hai",
         )
     ):
         return RouteDecision(
@@ -379,9 +382,15 @@ async def route_query(message: str, state: SessionState | None = None) -> RouteD
             response_depth=_infer_response_depth(message, "recommend", mods),
         )
 
+    # People / User lookup (e.g., "Any user named vikas", "I am looking for user named vikas")
+    if re.search(r"\b(?:user|person|people|member)\s+(?:named|called)\b|\blooking\s+for\s+(?:a\s+)?(?:user|person|member)\b", lower):
+        name_m = re.search(r"(?:named|called)\s+([a-z0-9_.\s]{2,30})", lower)
+        person_name = name_m.group(1).strip() if name_m else topic
+        return RouteDecision(intent="user_lookup", topic=person_name, tier="tier1", response_depth="brief")
+
     # Feature #1: Universal Search
     if doc_type is not None or any(
-        k in lower for k in ("search", "find", "show me", "cold chain", "packaging", "logistics", "services", "digital marketing")
+        k in lower for k in ("search", "find", "show me", "anything for", "looking for", "cold chain", "packaging", "logistics", "services", "digital marketing")
     ):
         return RouteDecision(
             intent="search",

@@ -20,6 +20,7 @@ _ATTR_FOLLOWUP_RE = re.compile(
     r"tell\s+me\s+more|more\s+about|summarize|summary|key\s+takeaways|main\s+points|"
     r"kaunsa|kaunsi|kaun\s+sa|kaun\s+si|iska|iske|inke|in\s+this|in\s+that|"
     r"kya\s+cheez(?:e|en)?\s+better|kya\s+fayda|kya\s+benefits?|kaisa\s+hai|ye\s+wala|"
+    r"this\s+(?:product|item|job|article|business|vendor|community|one)|these\s+(?:products|items|jobs|articles|options)|"
     r"first\s+one|1st\s+one|second\s+one|2nd\s+one|third\s+one|3rd\s+one|"
     r"cheaper|cheapest|sasta|most\s+affordable|highest\s+salary|fresher|freshers|"
     r"verified|credit\s+terms|delivery\s+terms|price\s+difference|better\s+for)\b",

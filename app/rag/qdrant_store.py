@@ -277,7 +277,7 @@ class QdrantRAGStore:
                 ).lower()
                 kw_hits = sum(1 for k in keywords if k in haystack)
                 base_score = float(pt.score or 0.0)
-                if sort_by != "latest" and kw_hits == 0 and base_score < min_semantic_score:
+                if sort_by != "latest" and kw_hits == 0 and min_semantic_score is not None and base_score < min_semantic_score:
                     continue
                 featured_boost = 0.03 if p.get("is_featured") else 0.0
                 hybrid_score = base_score + (0.06 * kw_hits) + featured_boost
